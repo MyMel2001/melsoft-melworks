@@ -132,6 +132,22 @@ async function runTests() {
   assert.deepStrictEqual(colorSel.bounds, { x: 2, y: 0, width: 1, height: 1 }, 'Color select: bounds correct');
   console.log('✓ MelDraw Subject Segmentation engine validated');
 
+  // PSD layer masks and layer styles (Object Based Effects descriptors) round-trip
+  {
+    const w = 4, h = 3, n = w * h, rgba = Buffer.alloc(n * 4, 200), mask = Buffer.alloc(n);
+    for (let i = 0; i < n; i++) mask[i] = i * 20;
+    const style = { shadow: { on: true, color: '#112233', opacity: 60, distance: 5, angle: 90, size: 4 }, glow: { on: false }, stroke: { on: true, color: '#ff0000', size: 2 }, overlay: { on: true, color: '#00ff00', opacity: 50 } };
+    const rect = { top: 0, left: 0, bottom: h, right: w, opacity: 255, blendMode: 'normal', visible: true, rgbaData: rgba };
+    const back = PsdDocument.parse(new PsdDocument({ width: w, height: h, layers: [Object.assign({ name: 'Bg' }, rect), Object.assign({ name: 'Masked', mask, maskOff: true, style }, rect)] }).toBuffer());
+    assert.strictEqual(back.layers[0].mask, null, 'unmasked layer has no mask');
+    assert.strictEqual(Buffer.compare(back.layers[1].mask, mask), 0, 'layer mask values round-trip');
+    assert.strictEqual(back.layers[1].maskOff, true, 'disabled-mask flag round-trips');
+    assert.deepStrictEqual(back.layers[1].style.shadow, style.shadow, 'drop shadow round-trips');
+    assert.deepStrictEqual(back.layers[1].style.stroke, { on: true, color: '#ff0000', size: 2 }, 'stroke round-trips');
+    assert.strictEqual(back.layers[1].style.overlay.opacity, 50, 'colour overlay round-trips');
+    console.log('✓ PSD layer masks and layer styles validated');
+  }
+
   // Save sample PSD
   fs.mkdirSync(path.join(__dirname, 'samples'), { recursive: true });
   fs.writeFileSync(path.join(__dirname, 'samples', 'sample.psd'), psdBuf);

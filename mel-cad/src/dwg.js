@@ -177,6 +177,7 @@ class DwgParser {
       return null;
     }
 
+    if (bmpLen < 40) return null;
     const bmpHeader = buffer.slice(bmpStart, bmpStart + 40);
     const headerSize = bmpHeader.readUInt32LE(0);
     if (headerSize !== 40) return null; // BITMAPINFOHEADER check
@@ -184,6 +185,7 @@ class DwgParser {
     const width = bmpHeader.readInt32LE(4);
     const height = bmpHeader.readInt32LE(8);
     const bitCount = bmpHeader.readUInt16LE(14);
+    const clrUsed = bmpHeader.readUInt32LE(32);
 
     // Build standard BMP with 14-byte BITMAPFILEHEADER
     // Total file size = 14 + bmpLen
@@ -192,8 +194,10 @@ class DwgParser {
     fileHeader.writeUInt32LE(14 + bmpLen, 2);
     fileHeader.writeUInt16LE(0, 6);
     fileHeader.writeUInt16LE(0, 8);
-    // Offset to pixel array: 14 + 40 (header) + 256 * 4 (palette) = 1078
-    const paletteSize = (bitCount === 8) ? 1024 : 0;
+    // Offset to pixel array: file header + info header + palette (4 bytes per colour).
+    // Palettes exist for <= 8 bpp; the entry count is biClrUsed or 2^bpp.
+    const paletteColors = bitCount <= 8 ? (clrUsed || (1 << bitCount)) : 0;
+    const paletteSize = paletteColors * 4;
     fileHeader.writeUInt32LE(14 + 40 + paletteSize, 10);
 
     const fullBmp = Buffer.concat([fileHeader, buffer.slice(bmpStart, bmpStart + bmpLen)]);
@@ -223,6 +227,7 @@ class DwgParser {
         cur = '';
       }
     }
+    if (cur.length >= 3) list.push(cur);
     return list;
   }
 
@@ -232,7 +237,7 @@ class DwgParser {
     for (const str of strings) {
       const upper = str.toUpperCase().trim();
       for (const pre of commonPrefixes) {
-        if (upper === pre || upper.startsWith(pre)) {
+        if (upper === pre || (pre !== '0' && upper.startsWith(pre))) {
           if (upper.length <= 24 && /^[A-Z0-9_\-\$]+$/.test(upper)) {
             layerCandidates.add(upper);
           }

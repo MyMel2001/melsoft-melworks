@@ -78,6 +78,7 @@ class PsdDocument {
     this.channels = options.channels || 4; // RGBA
     this.depth = options.depth || 8;
     this.colorMode = options.colorMode || 3; // RGB = 3
+    this.composite = options.composite || null; // optional flattened RGBA render for the merged image section
     this.layers = options.layers || [
       {
         name: 'Background',
@@ -201,53 +202,59 @@ class PsdDocument {
 
       channelDataBuffers.push(rData, gData, bData, aData);
 
+      // Optional user layer mask: an extra channel (-2) covering the layer rectangle
+      let mData = null;
+      if (layer.mask && layer.mask.length >= pixelCount) {
+        mData = Buffer.concat([Buffer.from([0, 1]), PackBits.compress(Buffer.from(layer.mask.slice(0, pixelCount)))]);
+        channelDataBuffers.push(mData);
+      }
+      const chans = [[0, rData], [1, gData], [2, bData], [-1, aData]];
+      if (mData) chans.push([-2, mData]);
+
       // Layer record structure
       const name = layer.name || `Layer ${lIdx + 1}`;
       const nameLen = Math.min(name.length, 255);
       const namePaddedLen = Math.ceil((nameLen + 1) / 4) * 4; // Multiple of 4
-      const extraDataLen = 4 + 4 + namePaddedLen;
+      const nameBuf = Buffer.alloc(namePaddedLen);
+      nameBuf.writeUInt8(nameLen, 0);
+      nameBuf.write(name.slice(0, nameLen), 1, nameLen, 'latin1');
 
-      const recordLen = 16 + 2 + (4 * 6) + 4 + 4 + 4 + 4 + extraDataLen;
-      const rec = Buffer.alloc(recordLen);
+      // Mask data: rect, default colour, flags (bit 1 = mask disabled), padding
+      let maskBuf = Buffer.alloc(4);
+      if (mData) {
+        maskBuf = Buffer.alloc(24);
+        maskBuf.writeUInt32BE(20, 0);
+        maskBuf.writeInt32BE(layer.top, 4); maskBuf.writeInt32BE(layer.left, 8);
+        maskBuf.writeInt32BE(layer.bottom, 12); maskBuf.writeInt32BE(layer.right, 16);
+        maskBuf.writeUInt8(0, 20); maskBuf.writeUInt8(layer.maskOff ? 2 : 0, 21);
+      }
+      const blocks = [];
+      if (layer.style) {
+        const fx = PsdEffects.toBlock(layer.style);
+        if (fx) blocks.push(PsdEffects.tagged('lfx2', fx));
+      }
+      const blocksBuf = Buffer.concat(blocks);
+      const extra = Buffer.concat([maskBuf, Buffer.alloc(4), nameBuf, blocksBuf]);
+
+      const rec = Buffer.alloc(16 + 2 + chans.length * 6 + 4 + 4 + 4 + 4 + extra.length);
       let p = 0;
-
       rec.writeInt32BE(layer.top, p); p += 4;
       rec.writeInt32BE(layer.left, p); p += 4;
       rec.writeInt32BE(layer.bottom, p); p += 4;
       rec.writeInt32BE(layer.right, p); p += 4;
-      rec.writeUInt16BE(4, p); p += 2; // 4 channels
-
-      // Channel 0 (Red)
-      rec.writeInt16BE(0, p); p += 2;
-      rec.writeUInt32BE(rData.length, p); p += 4;
-      // Channel 1 (Green)
-      rec.writeInt16BE(1, p); p += 2;
-      rec.writeUInt32BE(gData.length, p); p += 4;
-      // Channel 2 (Blue)
-      rec.writeInt16BE(2, p); p += 2;
-      rec.writeUInt32BE(bData.length, p); p += 4;
-      // Channel -1 (Transparency)
-      rec.writeInt16BE(-1, p); p += 2;
-      rec.writeUInt32BE(aData.length, p); p += 4;
-
+      rec.writeUInt16BE(chans.length, p); p += 2;
+      for (const [id, data] of chans) {
+        rec.writeInt16BE(id, p); p += 2;
+        rec.writeUInt32BE(data.length, p); p += 4;
+      }
       rec.write('8BIM', p, 4, 'ascii'); p += 4;
-      const blendKey = PsdDocument.blendModeToKey(layer.blendMode);
-      rec.write(blendKey, p, 4, 'ascii'); p += 4;
-
+      rec.write(PsdDocument.blendModeToKey(layer.blendMode), p, 4, 'ascii'); p += 4;
       rec.writeUInt8(layer.opacity !== undefined ? layer.opacity : 255, p++);
       rec.writeUInt8(0, p++); // Clipping = 0
       rec.writeUInt8(layer.visible ? 0 : 2, p++); // Flags (bit 1 = invisible)
       rec.writeUInt8(0, p++); // Filler
-
-      rec.writeUInt32BE(extraDataLen, p); p += 4;
-      rec.writeUInt32BE(0, p); p += 4; // Mask size = 0
-      rec.writeUInt32BE(0, p); p += 4; // Blending ranges size = 0
-
-      // Pascal string name
-      rec.writeUInt8(nameLen, p++);
-      rec.write(name, p, nameLen, 'ascii');
-      // remaining padded bytes are 0
-
+      rec.writeUInt32BE(extra.length, p); p += 4;
+      extra.copy(rec, p);
       layerRecords.push(rec);
     }
 
@@ -281,11 +288,19 @@ class PsdDocument {
           const lr = rgba[i * 4];
           const lg = rgba[i * 4 + 1];
           const lb = rgba[i * 4 + 2];
-          const la = (rgba[i * 4 + 3] / 255) * ((layer.opacity !== undefined ? layer.opacity : 255) / 255);
+          const mk = layer.mask && !layer.maskOff && layer.mask.length >= compositePixels ? layer.mask[i] / 255 : 1;
+          const la = (rgba[i * 4 + 3] / 255) * mk * ((layer.opacity !== undefined ? layer.opacity : 255) / 255);
           r = Math.round(r * (1 - la) + lr * la);
           g = Math.round(g * (1 - la) + lg * la);
           b = Math.round(b * (1 - la) + lb * la);
         }
+      }
+      if (this.composite && this.composite.length >= compositePixels * 4) {
+        // caller supplied the flattened render (includes layer styles and blend modes)
+        const ca = this.composite[i * 4 + 3] / 255;
+        r = Math.round(255 * (1 - ca) + this.composite[i * 4] * ca);
+        g = Math.round(255 * (1 - ca) + this.composite[i * 4 + 1] * ca);
+        b = Math.round(255 * (1 - ca) + this.composite[i * 4 + 2] * ca);
       }
       compR[i] = r;
       compG[i] = g;
@@ -362,17 +377,33 @@ class PsdDocument {
           const extraLen = buffer.readUInt32BE(pos); pos += 4;
           const endExtra = pos + extraLen;
 
-          const maskLen = buffer.readUInt32BE(pos); pos += 4; pos += maskLen;
+          const maskLen = buffer.readUInt32BE(pos); pos += 4;
+          let maskRect = null, maskOff = false;
+          if (maskLen >= 18) {
+            maskRect = { top: buffer.readInt32BE(pos), left: buffer.readInt32BE(pos + 4), bottom: buffer.readInt32BE(pos + 8), right: buffer.readInt32BE(pos + 12) };
+            maskOff = (buffer.readUInt8(pos + 17) & 2) !== 0;
+          }
+          pos += maskLen;
           const rangesLen = buffer.readUInt32BE(pos); pos += 4; pos += rangesLen;
 
           const nameLen = buffer.readUInt8(pos++);
-          const name = buffer.slice(pos, pos + nameLen).toString('ascii');
+          const name = buffer.slice(pos, pos + nameLen).toString('latin1');
+          pos += Math.ceil((nameLen + 1) / 4) * 4 - 1;
+          let style = null;
+          while (pos + 12 <= endExtra) {
+            const sig = buffer.slice(pos, pos + 4).toString('ascii');
+            const key = buffer.slice(pos + 4, pos + 8).toString('ascii');
+            const len = buffer.readUInt32BE(pos + 8);
+            if (sig !== '8BIM' && sig !== '8B64') break;
+            if (key === 'lfx2' || key === 'lrFX') { try { style = PsdEffects.fromBlock(buffer.slice(pos + 12, pos + 12 + len)) || style; } catch (e) { /* unknown effects block */ } }
+            pos += 12 + len;
+          }
           pos = endExtra;
 
           recs.push({
             top, left, bottom, right, numChannels, chInfo,
             blendMode: PsdDocument.keyToBlendMode(blendKey),
-            opacity, visible: (flags & 2) === 0, name
+            opacity, visible: (flags & 2) === 0, name, maskRect, maskOff, style
           });
         }
 
@@ -382,11 +413,26 @@ class PsdDocument {
           const lh = Math.max(1, rec.bottom - rec.top);
           const pixelCount = lw * lh;
           const rgba = Buffer.alloc(pixelCount * 4, 255);
+          let maskData = null;
 
           for (const ch of rec.chInfo) {
             const comp = buffer.readUInt16BE(pos); pos += 2;
             const dataLen = ch.length - 2;
             const compData = buffer.slice(pos, pos + dataLen); pos += dataLen;
+
+            if (ch.id === -2 || ch.id === -3) {
+              // user layer mask: values for the mask rectangle, expanded onto the layer rectangle
+              if (ch.id === -2 && rec.maskRect) {
+                const mr = rec.maskRect, mw = Math.max(0, mr.right - mr.left), mh = Math.max(0, mr.bottom - mr.top);
+                const md = comp === 1 ? PackBits.decompress(compData, mw * mh) : compData.slice(0, mw * mh);
+                maskData = Buffer.alloc(pixelCount, 0);
+                for (let yy = 0; yy < mh; yy++) for (let xx = 0; xx < mw; xx++) {
+                  const dx = mr.left + xx - rec.left, dy = mr.top + yy - rec.top;
+                  if (dx >= 0 && dy >= 0 && dx < lw && dy < lh) maskData[dy * lw + dx] = md[yy * mw + xx];
+                }
+              }
+              continue;
+            }
 
             let decomp;
             if (comp === 1) {
@@ -411,7 +457,10 @@ class PsdDocument {
             opacity: rec.opacity,
             blendMode: rec.blendMode,
             visible: rec.visible,
-            rgbaData: rgba
+            rgbaData: rgba,
+            mask: maskData,
+            maskOff: rec.maskOff,
+            style: rec.style
           });
         }
       }
@@ -442,4 +491,93 @@ class PsdDocument {
   }
 }
 
-module.exports = { PsdDocument, PackBits };
+// Photoshop "Object Based Effects" (lfx2) descriptors: drop shadow, outer glow, stroke and colour overlay
+class PsdEffects {
+  static key(k) { return k.length === 4 ? Buffer.concat([Buffer.from([0, 0, 0, 0]), Buffer.from(k, 'latin1')]) : Buffer.concat([u32(k.length), Buffer.from(k, 'latin1')]); }
+  static ustr(t) { const b = Buffer.alloc(4 + t.length * 2); b.writeUInt32BE(t.length, 0); for (let i = 0; i < t.length; i++) b.writeUInt16BE(t.charCodeAt(i), 4 + i * 2); return b; }
+  // Value encoders. Each returns the OSType tag followed by the payload.
+  static unitF(unit, v) { const b = Buffer.alloc(16); b.write('UntF', 0, 4, 'latin1'); b.write(unit, 4, 4, 'latin1'); b.writeDoubleBE(v, 8); return b; }
+  static doub(v) { const b = Buffer.alloc(12); b.write('doub', 0, 4, 'latin1'); b.writeDoubleBE(v, 4); return b; }
+  static bool(v) { return Buffer.from([...Buffer.from('bool', 'latin1'), v ? 1 : 0]); }
+  static enumv(type, val) { return Buffer.concat([Buffer.from('enum', 'latin1'), PsdEffects.key(type), PsdEffects.key(val)]); }
+  static objc(cls, items) {
+    const parts = [Buffer.from('Objc', 'latin1'), PsdEffects.ustr(''), PsdEffects.key(cls), u32(items.length)];
+    for (const [k, v] of items) parts.push(PsdEffects.key(k), v);
+    return Buffer.concat(parts);
+  }
+  static colour(hex) {
+    const n = parseInt(String(hex || '#000000').replace('#', ''), 16) || 0;
+    return PsdEffects.objc('RGBC', [['Rd  ', PsdEffects.doub((n >> 16) & 255)], ['Grn ', PsdEffects.doub((n >> 8) & 255)], ['Bl  ', PsdEffects.doub(n & 255)]]);
+  }
+  static toBlock(st) {
+    const items = [['Scl ', PsdEffects.unitF('#Prc', 100)], ['masterFXSwitch', PsdEffects.bool(true)]];
+    const on = (k) => st[k] && st[k].on;
+    if (on('shadow')) {
+      const s = st.shadow;
+      items.push(['DrSh', PsdEffects.objc('DrSh', [['enab', PsdEffects.bool(true)], ['Md  ', PsdEffects.enumv('BlnM', 'Mltp')], ['Clr ', PsdEffects.colour(s.color)], ['Opct', PsdEffects.unitF('#Prc', s.opacity)], ['uglg', PsdEffects.bool(true)], ['lagl', PsdEffects.unitF('#Ang', s.angle)], ['Dstn', PsdEffects.unitF('#Pxl', s.distance)], ['Ckmt', PsdEffects.unitF('#Pxl', 0)], ['blur', PsdEffects.unitF('#Pxl', s.size)]])]);
+    }
+    if (on('glow')) {
+      const s = st.glow;
+      items.push(['OrGl', PsdEffects.objc('OrGl', [['enab', PsdEffects.bool(true)], ['Md  ', PsdEffects.enumv('BlnM', 'Scrn')], ['Clr ', PsdEffects.colour(s.color)], ['Opct', PsdEffects.unitF('#Prc', s.opacity)], ['Ckmt', PsdEffects.unitF('#Pxl', 0)], ['blur', PsdEffects.unitF('#Pxl', s.size)]])]);
+    }
+    if (on('stroke')) {
+      const s = st.stroke;
+      items.push(['FrFX', PsdEffects.objc('FrFX', [['enab', PsdEffects.bool(true)], ['Styl', PsdEffects.enumv('FStl', 'OutF')], ['PntT', PsdEffects.enumv('FrFl', 'SClr')], ['Md  ', PsdEffects.enumv('BlnM', 'Nrml')], ['Opct', PsdEffects.unitF('#Prc', 100)], ['Sz  ', PsdEffects.unitF('#Pxl', s.size)], ['Clr ', PsdEffects.colour(s.color)]])]);
+    }
+    if (on('overlay')) {
+      const s = st.overlay;
+      items.push(['SoFi', PsdEffects.objc('SoFi', [['enab', PsdEffects.bool(true)], ['Md  ', PsdEffects.enumv('BlnM', 'Nrml')], ['Clr ', PsdEffects.colour(s.color)], ['Opct', PsdEffects.unitF('#Prc', s.opacity)]])]);
+    }
+    if (items.length <= 2) return null;
+    const parts = [u32(0), u32(16), PsdEffects.ustr(''), PsdEffects.key('null'), u32(items.length)];
+    for (const [k, v] of items) parts.push(PsdEffects.key(k), v);
+    return Buffer.concat(parts);
+  }
+  static tagged(key, data) {
+    const pad = (4 - (data.length % 4)) % 4;
+    return Buffer.concat([Buffer.from('8BIM' + key, 'latin1'), u32(data.length + pad), data, Buffer.alloc(pad)]);
+  }
+  // --- descriptor reader ---
+  static readDescriptor(b, st) {
+    const rd = { p: st };
+    const key = () => { const n = b.readUInt32BE(rd.p); rd.p += 4; if (n === 0) { const k = b.toString('latin1', rd.p, rd.p + 4); rd.p += 4; return k; } const k = b.toString('latin1', rd.p, rd.p + n); rd.p += n; return k; };
+    const ustr = () => { const n = b.readUInt32BE(rd.p); rd.p += 4; let t = ''; for (let i = 0; i < n; i++) t += String.fromCharCode(b.readUInt16BE(rd.p + i * 2)); rd.p += n * 2; return t.replace(/\0+$/, ''); };
+    const value = () => {
+      const t = b.toString('latin1', rd.p, rd.p + 4); rd.p += 4;
+      switch (t) {
+        case 'Objc': return desc();
+        case 'UntF': { const unit = b.toString('latin1', rd.p, rd.p + 4); const v = b.readDoubleBE(rd.p + 4); rd.p += 12; return { unit, value: v }; }
+        case 'doub': { const v = b.readDoubleBE(rd.p); rd.p += 8; return v; }
+        case 'long': { const v = b.readInt32BE(rd.p); rd.p += 4; return v; }
+        case 'bool': return b.readUInt8(rd.p++) !== 0;
+        case 'enum': { key(); return key(); }
+        case 'TEXT': return ustr();
+        case 'VlLs': { const n = b.readUInt32BE(rd.p); rd.p += 4; const out = []; for (let i = 0; i < n; i++) out.push(value()); return out; }
+        default: throw new Error('Unsupported descriptor type ' + t);
+      }
+    };
+    const desc = () => {
+      ustr(); const cls = key(); const n = b.readUInt32BE(rd.p); rd.p += 4;
+      const o = { _class: cls };
+      for (let i = 0; i < n; i++) { const k = key(); o[k] = value(); }
+      return o;
+    };
+    return desc();
+  }
+  static fromBlock(buf) {
+    const d = PsdEffects.readDescriptor(buf, 8);
+    const hex = (c) => '#' + [c['Rd  '], c['Grn '], c['Bl  ']].map((v) => Math.max(0, Math.min(255, Math.round(v || 0))).toString(16).padStart(2, '0')).join('');
+    const num = (o, k, dflt) => (o && o[k] && typeof o[k] === 'object' ? o[k].value : dflt);
+    const st = { shadow: { on: false, color: '#000000', opacity: 75, distance: 8, angle: 120, size: 8 }, glow: { on: false, color: '#ffff99', opacity: 75, size: 12 }, stroke: { on: false, color: '#000000', size: 3 }, overlay: { on: false, color: '#ff0000', opacity: 100 } };
+    let any = false;
+    const sh = d.DrSh, gl = d.OrGl || d.OgLw, fr = d.FrFX, so = d.SoFi;
+    if (sh && sh.enab !== false) { any = true; Object.assign(st.shadow, { on: true, color: hex(sh['Clr '] || {}), opacity: num(sh, 'Opct', 75), angle: num(sh, 'lagl', 120), distance: num(sh, 'Dstn', 8), size: num(sh, 'blur', 8) }); }
+    if (gl && gl.enab !== false) { any = true; Object.assign(st.glow, { on: true, color: hex(gl['Clr '] || {}), opacity: num(gl, 'Opct', 75), size: num(gl, 'blur', 12) }); }
+    if (fr && fr.enab !== false) { any = true; Object.assign(st.stroke, { on: true, color: hex(fr['Clr '] || {}), size: num(fr, 'Sz  ', 3) }); }
+    if (so && so.enab !== false) { any = true; Object.assign(st.overlay, { on: true, color: hex(so['Clr '] || {}), opacity: num(so, 'Opct', 100) }); }
+    return any ? st : null;
+  }
+}
+function u32(n) { const b = Buffer.alloc(4); b.writeUInt32BE(n, 0); return b; }
+
+module.exports = { PsdDocument, PackBits, PsdEffects };

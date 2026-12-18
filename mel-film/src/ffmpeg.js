@@ -3,6 +3,12 @@ const { spawn } = require('child_process');
 const { getTransition } = require('./transitions');
 const { buildTweenExpressions, sampleKeyframes } = require('./tween');
 
+function MelFilmTimelineLen(clip) {
+  const len = Math.max(0, (Number(clip.outPoint) || 0) - (Number(clip.inPoint) || 0));
+  const speed = Number(clip.speed) > 0 ? Number(clip.speed) : 1;
+  return len / speed;
+}
+
 function fmtNum(n) {
   return String(Math.round(Number(n) * 100000) / 100000);
 }
@@ -101,6 +107,10 @@ class MelFfmpeg {
     clips.sort((a, b) => (Number(a.inPoint) || 0) - (Number(b.inPoint) || 0));
     if (clips.length === 0) throw new Error('renderTimeline requires at least one clip with a source');
 
+    if (tl && typeof tl.hasPositionedClips === 'function' && tl.hasPositionedClips()) {
+      return await MelFfmpeg.renderComposite({ timeline: tl, outputPath, resolution, fps, format, grade });
+    }
+
     const tr = transition && transition !== 'none' ? getTransition(transition) : { name: 'none', label: 'None', filter: 'fade' };
     const fpsNum = Number(fps) > 0 ? Number(fps) : (tl && tl.fps) || 24;
     let size = '1920x1080';
@@ -111,10 +121,18 @@ class MelFfmpeg {
     const durs = clips.map((c) => Math.max(0.04, ((Number(c.outPoint) || 0) - (Number(c.inPoint) || 0)) / fpsNum));
     const T = Math.max(0, Number(transitionDuration) || 0);
 
+    const IMG = /\.(png|jpe?g|gif|webp|bmp)$/i;
     const args = ['-y'];
-    clips.forEach((c) => args.push('-i', c.source));
+    clips.forEach((c, i) => {
+      if (IMG.test(c.source)) args.push('-loop', '1', '-framerate', String(fpsNum), '-t', fmtNum(durs[i]));
+      args.push('-i', c.source);
+    });
     const segments = [];
-    clips.forEach((c, i) => { segments.push('[' + i + ':v]scale=' + size + '[v' + i + ']'); });
+    clips.forEach((c, i) => {
+      const hasRange = (Number(c.outPoint) || 0) > (Number(c.inPoint) || 0) && !IMG.test(c.source);
+      const trim = hasRange ? 'trim=start=' + fmtNum((Number(c.inPoint) || 0) / fpsNum) + ':end=' + fmtNum((Number(c.outPoint) || 0) / fpsNum) + ',setpts=PTS-STARTPTS,' : '';
+      segments.push('[' + i + ':v]' + trim + 'scale=' + size + '[v' + i + ']');
+    });
     let finalLabel = '[v0]';
     if (clips.length > 1) {
       let cur = '[v0]';
@@ -167,6 +185,144 @@ class MelFfmpeg {
     args.push('-b:a', '128k');
     args.push('-f', format || 'mp4');
     args.push(outputPath);
+    return await runFfmpeg(args);
+  }
+
+  // Probe duration / streams of a media file
+  static async probeMedia(inputPath) {
+    const res = await runFfprobe(['-v', 'error', '-show_entries', 'stream=codec_type,width,height,r_frame_rate:format=duration', '-of', 'json', inputPath]);
+    const info = JSON.parse(res.stdout || '{}');
+    const streams = info.streams || [];
+    const v = streams.find((s) => s.codec_type === 'video');
+    return {
+      hasVideo: !!v,
+      hasAudio: streams.some((s) => s.codec_type === 'audio'),
+      width: v ? parseInt(v.width, 10) || 0 : 0,
+      height: v ? parseInt(v.height, 10) || 0 : 0,
+      frameRate: v ? parseFloat(v.r_frame_rate) || 0 : 0,
+      duration: parseFloat(info.format && info.format.duration) || 0
+    };
+  }
+
+  static atempoChain(speed) {
+    const parts = [];
+    let s = speed;
+    while (s > 2) { parts.push('atempo=2'); s /= 2; }
+    while (s < 0.5) { parts.push('atempo=0.5'); s *= 2; }
+    parts.push('atempo=' + fmtNum(s));
+    return parts.join(',');
+  }
+
+  // Multi-track compositing render: clips are positioned by `start` (frames); later tracks overlay earlier ones.
+  static async renderComposite({ timeline, outputPath, resolution, fps, format, grade = null }) {
+    const IMG = /\.(png|jpe?g|gif|webp|bmp)$/i;
+    const fpsNum = Number(fps) > 0 ? Number(fps) : (timeline.fps || 24);
+    const tlFps = timeline.fps || fpsNum;
+    let W = 1280, H = 720;
+    if (resolution) {
+      const [w, h] = String(resolution).toLowerCase().split('x').map((n) => parseInt(n, 10) || 0);
+      if (w > 0 && h > 0) { W = w - (w % 2); H = h - (h % 2); }
+    }
+    const items = [];
+    for (const track of timeline.tracks) {
+      for (const clip of track.clips || []) {
+        if (clip && clip.source && !clip.disabled) items.push({ clip, kind: track.kind });
+      }
+    }
+    if (!items.some((i) => i.kind === 'video')) throw new Error('renderTimeline requires at least one clip with a source');
+    const sec = (frames) => (Number(frames) || 0) / tlFps;
+    const lenSec = (c) => Math.max(0.04, sec(MelFilmTimelineLen(c)));
+    const total = Math.max(0.1, items.reduce((m, i) => Math.max(m, sec(i.clip.start) + lenSec(i.clip)), 0));
+
+    const media = new Map();
+    for (const it of items) {
+      if (!media.has(it.clip.source)) {
+        try { media.set(it.clip.source, IMG.test(it.clip.source) ? { hasAudio: false, hasVideo: true } : await MelFfmpeg.probeMedia(it.clip.source)); }
+        catch (e) { media.set(it.clip.source, { hasAudio: it.kind === 'audio', hasVideo: it.kind === 'video' }); }
+      }
+    }
+
+    const args = ['-y'];
+    const filters = [];
+    const inputIdx = new Map();
+    items.forEach((it, n) => {
+      if (IMG.test(it.clip.source)) args.push('-loop', '1', '-framerate', String(fpsNum), '-t', fmtNum(lenSec(it.clip)));
+      args.push('-i', it.clip.source);
+      inputIdx.set(it, n);
+    });
+
+    filters.push('color=c=black:s=' + W + 'x' + H + ':r=' + fpsNum + ':d=' + fmtNum(total) + '[base0]');
+    let cur = 'base0';
+    let layer = 0;
+    const audioLabels = [];
+    items.forEach((it) => {
+      const c = it.clip;
+      const i = inputIdx.get(it);
+      const speed = Number(c.speed) > 0 ? Number(c.speed) : 1;
+      const inS = sec(c.inPoint), outS = sec(c.outPoint);
+      const startS = sec(c.start);
+      const len = lenSec(c);
+      const isImage = IMG.test(c.source);
+      const info = media.get(c.source) || {};
+      if (it.kind === 'video' && info.hasVideo !== false) {
+        const f = [];
+        if (!isImage) f.push('trim=start=' + fmtNum(inS) + ':end=' + fmtNum(outS > inS ? outS : inS + len));
+        f.push(speed !== 1 ? 'setpts=(PTS-STARTPTS)/' + fmtNum(speed) : 'setpts=PTS-STARTPTS');
+        f.push('fps=' + fpsNum);
+        f.push('scale=' + W + ':' + H + ':force_original_aspect_ratio=decrease');
+        f.push('format=rgba');
+        f.push('pad=' + W + ':' + H + ':(ow-iw)/2:(oh-ih)/2:color=black@0');
+        const eq = [];
+        if (Number(c.brightness)) eq.push('brightness=' + fmtNum(Number(c.brightness) / 100));
+        if (Number(c.contrast)) eq.push('contrast=' + fmtNum(1 + Number(c.contrast) / 100));
+        if (Number(c.saturation)) eq.push('saturation=' + fmtNum(1 + Number(c.saturation) / 100));
+        if (eq.length) f.push('eq=' + eq.join(':'));
+        if (c.opacity !== undefined && Number(c.opacity) < 100) f.push('colorchannelmixer=aa=' + fmtNum(Math.max(0, Number(c.opacity)) / 100));
+        if (Number(c.fadeIn) > 0) f.push('fade=t=in:st=0:d=' + fmtNum(Number(c.fadeIn)) + ':alpha=1');
+        if (Number(c.fadeOut) > 0) f.push('fade=t=out:st=' + fmtNum(Math.max(0, len - Number(c.fadeOut))) + ':d=' + fmtNum(Number(c.fadeOut)) + ':alpha=1');
+        f.push('setpts=PTS+' + fmtNum(startS) + '/TB');
+        filters.push('[' + i + ':v]' + f.join(',') + '[cv' + layer + ']');
+        filters.push('[' + cur + '][cv' + layer + ']overlay=0:0:eof_action=pass:repeatlast=0[base' + (layer + 1) + ']');
+        cur = 'base' + (layer + 1);
+        layer++;
+      }
+      const wantsAudio = info.hasAudio !== false && !isImage && (it.kind === 'audio' || (c.muted !== true));
+      if (wantsAudio && info.hasAudio) {
+        const a = ['atrim=start=' + fmtNum(inS) + ':end=' + fmtNum(outS > inS ? outS : inS + len), 'asetpts=PTS-STARTPTS'];
+        if (speed !== 1) a.push(MelFfmpeg.atempoChain(speed));
+        if (c.volume !== undefined && Number(c.volume) !== 100) a.push('volume=' + fmtNum(Math.max(0, Number(c.volume)) / 100));
+        if (Number(c.fadeIn) > 0) a.push('afade=t=in:st=0:d=' + fmtNum(Number(c.fadeIn)));
+        if (Number(c.fadeOut) > 0) a.push('afade=t=out:st=' + fmtNum(Math.max(0, len - Number(c.fadeOut))) + ':d=' + fmtNum(Number(c.fadeOut)));
+        const ms = Math.round(startS * 1000);
+        if (ms > 0) a.push('adelay=' + ms + '|' + ms);
+        const label = 'ca' + audioLabels.length;
+        filters.push('[' + i + ':a]' + a.join(',') + '[' + label + ']');
+        audioLabels.push(label);
+      }
+    });
+
+    let vfinal = cur;
+    const g = grade || {};
+    const gradeParts = [];
+    if (Number(g.brightness) || Number(g.contrast) !== undefined && Number.isFinite(Number(g.contrast)) && Number(g.contrast) !== 1 || (Number.isFinite(Number(g.saturation)) && Number(g.saturation) !== 1)) {
+      gradeParts.push('eq=brightness=' + fmtNum(Number(g.brightness) || 0) + ':contrast=' + fmtNum(Number.isFinite(Number(g.contrast)) ? Number(g.contrast) : 1) + ':saturation=' + fmtNum(Number.isFinite(Number(g.saturation)) ? Number(g.saturation) : 1));
+    }
+    if (Number.isFinite(Number(g.hue)) && Number(g.hue) !== 0) gradeParts.push('hue=h=' + fmtNum(Number(g.hue)));
+    gradeParts.push('format=yuv420p');
+    filters.push('[' + vfinal + ']' + gradeParts.join(',') + '[vout]');
+
+    let aout = null;
+    if (audioLabels.length === 1) aout = audioLabels[0];
+    else if (audioLabels.length > 1) {
+      filters.push(audioLabels.map((l) => '[' + l + ']').join('') + 'amix=inputs=' + audioLabels.length + ':duration=longest:normalize=0[amixed]');
+      aout = 'amixed';
+    }
+    args.push('-filter_complex', filters.join(';'));
+    args.push('-map', '[vout]');
+    if (aout) args.push('-map', '[' + aout + ']');
+    args.push('-t', fmtNum(total), '-r', String(fpsNum), '-c:v', 'libx264', '-pix_fmt', 'yuv420p');
+    if (aout) args.push('-c:a', 'aac', '-b:a', '160k');
+    args.push('-f', format || 'mp4', outputPath);
     return await runFfmpeg(args);
   }
 

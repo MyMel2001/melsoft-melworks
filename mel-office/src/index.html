@@ -136,6 +136,7 @@
           <button class="btn-tool-mini" onclick="setCellBorder('none')" title="No Border">⨂</button>
           <input type="color" class="tool-color" id="cell-fill-color" title="Cell Fill Color" onchange="setCellFill(this.value)" value="#ffffff">
           <button class="btn-tool-mini" onclick="mergeSelectedCells()" title="Merge & Center">⇎ Merge</button>
+          <button class="btn-tool-mini" id="btn-insert-chart" onclick="insertChart()" title="Insert Chart from the selected range">📊 Chart</button>
         </div>
       </div>
 
@@ -415,7 +416,9 @@
   <!-- Hidden File Input for Open -->
   <input type="file" id="file-input" style="display: none;" onchange="handleFileOpen(event)">
 
+  <script src="browser-cjs.js"></script>
   <script src="../node_modules/jszip/dist/jszip.min.js"></script>
   <script src="app.js"></script>
+  <script src="office-ext.js"></script>
 </body>
 </html>

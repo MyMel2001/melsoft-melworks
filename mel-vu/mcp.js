@@ -143,6 +143,9 @@ function callTool(name, args) {
 }
 
 async function handleRequest(message) {
+  if (!message || typeof message !== 'object' || Array.isArray(message)) {
+    return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } };
+  }
   const method = message.method;
   if (method === 'initialize') {
     return {
@@ -151,11 +154,11 @@ async function handleRequest(message) {
       result: {
         protocolVersion: '2024-11-05',
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'melsoft', version: '1.0.0' }
+        serverInfo: { name: 'melvu', version: '1.0.0' }
       }
     };
   }
-  if (method === 'notifications/initialized') return null;
+  if (typeof method === 'string' && method.startsWith('notifications/')) return null;
   if (method === 'ping') return { jsonrpc: '2.0', id: message.id, result: {} };
   if (method === 'tools/list') {
     return { jsonrpc: '2.0', id: message.id, result: { tools: listTools() } };
@@ -163,9 +166,18 @@ async function handleRequest(message) {
   if (method === 'tools/call') {
     const tool = (message.params && message.params.name) || '';
     const args = (message.params && message.params.arguments) || {};
-    const callResult = await callTool(tool, args);
+    let callResult;
+    try {
+      callResult = await callTool(tool, args);
+    } catch (err) {
+      callResult = {
+        content: [{ type: 'text', text: JSON.stringify({ tool, error: (err && err.message) ? err.message : String(err) }) }],
+        isError: true
+      };
+    }
     return { jsonrpc: '2.0', id: message.id, result: callResult };
   }
+  if (message.id === undefined) return null; // unknown notification: never reply
   return { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: `Method not found: ${method}` } };
 }
 
@@ -175,24 +187,44 @@ function createMcpServer() {
 
 if (require.main === module) {
   let buffer = '';
+  const pending = new Set();
+  const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
+  const processLine = async (line) => {
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch (err) {
+      send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+      return;
+    }
+    try {
+      const response = await handleRequest(message);
+      if (response) send(response);
+    } catch (err) {
+      const id = (message && message.id !== undefined) ? message.id : null;
+      send({ jsonrpc: '2.0', id, error: { code: -32603, message: 'Internal error: ' + ((err && err.message) || err) } });
+    }
+  };
+  const track = (line) => {
+    const p = processLine(line).finally(() => pending.delete(p));
+    pending.add(p);
+  };
   process.stdin.setEncoding('utf8');
-  process.stdin.on('data', async (chunk) => {
+  process.stdin.on('data', (chunk) => {
     buffer += chunk;
     let idx;
     while ((idx = buffer.indexOf('\n')) >= 0) {
       const line = buffer.slice(0, idx).trim();
       buffer = buffer.slice(idx + 1);
-      if (!line) continue;
-      let response = null;
-      try {
-        response = await handleRequest(JSON.parse(line));
-      } catch (err) {
-        response = { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } };
-      }
-      if (response) process.stdout.write(JSON.stringify(response) + '\n');
+      if (line) track(line);
     }
   });
-  process.stdin.on('end', () => process.exit(0));
+  // Flush in-flight responses before the process ends (no hard exit: that can truncate piped output).
+  process.stdin.on('end', () => {
+    const rest = buffer.trim();
+    buffer = '';
+    if (rest) track(rest);
+  });
 }
 
 module.exports = { createMcpServer, handleRequest, listTools, callTool };

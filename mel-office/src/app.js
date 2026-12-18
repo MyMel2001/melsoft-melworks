@@ -823,6 +823,139 @@ function recalcExcelGrid() {
   updateStatus();
 }
 
+// --- Spreadsheet charts (Insert > Chart from the selected range) ---
+const CHART_COLORS = ['#4472c4', '#ed7d31', '#a5a5a5', '#ffc000', '#5b9bd5', '#70ad47', '#9e480e', '#636363'];
+let chartState = null;
+
+function chartReadRange() {
+  const id = document.getElementById('selected-cell-id').value;
+  const m = /^([A-Z]+[0-9]+):([A-Z]+[0-9]+)$/.exec(id);
+  if (!m) return null;
+  const coords = parseRange(m[1], m[2]);
+  const rowsOf = {};
+  coords.forEach((c) => {
+    const mm = /^([A-Z]+)([0-9]+)$/.exec(c);
+    (rowsOf[mm[2]] = rowsOf[mm[2]] || {})[mm[1]] = (document.getElementById('cell-' + c) || {}).textContent || '';
+  });
+  const rowNums = Object.keys(rowsOf).map(Number).sort((a, b) => a - b);
+  const colNames = Array.from(new Set(coords.map((c) => /^[A-Z]+/.exec(c)[0]))).sort((a, b) => (a.length - b.length) || a.localeCompare(b));
+  const grid = rowNums.map((r) => colNames.map((c) => rowsOf[r][c] || ''));
+  return grid;
+}
+
+function chartBuildData(grid) {
+  const num = (s) => { const v = parseFloat(String(s).replace(/[$,%\s]/g, '')); return Number.isFinite(v) ? v : null; };
+  if (!grid || grid.length < 2 || grid[0].length < 2) return null;
+  const headerRow = grid[0].slice(1).every((x) => num(x) === null);
+  const body = headerRow ? grid.slice(1) : grid;
+  const names = headerRow ? grid[0].slice(1) : grid[0].slice(1).map((_, i) => 'Series ' + (i + 1));
+  const labels = body.map((r) => r[0]);
+  const series = names.map((n, i) => ({ name: n, values: body.map((r) => num(r[i + 1]) || 0) }));
+  return { labels, series };
+}
+
+function insertChart() {
+  const grid = chartReadRange();
+  const data = chartBuildData(grid);
+  if (!data) { alert('Select a range with labels in the first column and at least one column of numbers (e.g. A1:B5), then click Chart.'); return; }
+  chartState = { data, type: 'column' };
+  let panel = document.getElementById('chart-panel');
+  if (!panel) {
+    panel = document.createElement('div');
+    panel.id = 'chart-panel';
+    panel.style.cssText = 'position:fixed;right:24px;bottom:48px;width:520px;background:#fff;border:1px solid #94a3b8;border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,.3);z-index:1000;font:12px system-ui,sans-serif;color:#0f172a';
+    panel.innerHTML = '<div style="display:flex;align-items:center;gap:8px;padding:8px 12px;background:#f1f5f9;border-radius:8px 8px 0 0;border-bottom:1px solid #cbd5e1"><b style="flex:1">Chart</b>' +
+      '<select id="chart-type" onchange="chartSetType(this.value)"><option value="column">Clustered column</option><option value="bar">Bar</option><option value="line">Line</option><option value="pie">Pie</option></select>' +
+      '<button onclick="chartExport()">Save PNG</button><button onclick="document.getElementById(\'chart-panel\').remove()">✕</button></div>' +
+      '<canvas id="chart-canvas" width="520" height="320" style="display:block"></canvas>';
+    document.body.appendChild(panel);
+  }
+  chartDraw();
+}
+
+function chartSetType(t) { if (chartState) { chartState.type = t; chartDraw(); } }
+
+function chartDraw() {
+  const cv = document.getElementById('chart-canvas');
+  if (!cv || !chartState) return;
+  const { labels, series } = chartState.data;
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+  ctx.font = '11px sans-serif'; ctx.textBaseline = 'middle';
+  const type = chartState.type;
+  // legend
+  let lx = 12;
+  const legendItems = type === 'pie' ? labels : series.map((s) => s.name);
+  legendItems.forEach((n, i) => { ctx.fillStyle = CHART_COLORS[i % CHART_COLORS.length]; ctx.fillRect(lx, 10, 10, 10); ctx.fillStyle = '#334155'; ctx.textAlign = 'left'; ctx.fillText(String(n).slice(0, 14), lx + 14, 15); lx += 24 + Math.min(String(n).length, 14) * 6; });
+  if (type === 'pie') {
+    const vals = series[0].values.map((v) => Math.max(0, v));
+    const total = vals.reduce((a, b) => a + b, 0) || 1;
+    const cx = W / 2, cy = H / 2 + 14, r = Math.min(W, H) / 2 - 50;
+    let a0 = -Math.PI / 2;
+    vals.forEach((v, i) => {
+      const a1 = a0 + v / total * Math.PI * 2;
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, a0, a1); ctx.closePath();
+      ctx.fillStyle = CHART_COLORS[i % CHART_COLORS.length]; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.stroke();
+      if (v / total > 0.04) { const am = (a0 + a1) / 2; ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(Math.round(v / total * 100) + '%', cx + Math.cos(am) * r * 0.65, cy + Math.sin(am) * r * 0.65); }
+      a0 = a1;
+    });
+    return;
+  }
+  const horizontal = type === 'bar';
+  const pad = { l: 56, r: 16, t: 36, b: 36 };
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+  const all = series.flatMap((s) => s.values);
+  let max = Math.max(0, ...all), min = Math.min(0, ...all);
+  if (max === min) max = min + 1;
+  const mag = Math.pow(10, Math.floor(Math.log10(max - min)));
+  const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => (max - min) / s <= 6) || mag * 10;
+  max = Math.ceil(max / step) * step; min = Math.floor(min / step) * step;
+  const vy = (v) => horizontal ? pad.l + (v - min) / (max - min) * pw : pad.t + ph - (v - min) / (max - min) * ph;
+  ctx.strokeStyle = '#e2e8f0'; ctx.fillStyle = '#64748b';
+  for (let v = min; v <= max + 1e-9; v += step) {
+    const p = vy(v);
+    ctx.beginPath();
+    if (horizontal) { ctx.moveTo(p, pad.t); ctx.lineTo(p, pad.t + ph); } else { ctx.moveTo(pad.l, p); ctx.lineTo(pad.l + pw, p); }
+    ctx.stroke();
+    ctx.textAlign = horizontal ? 'center' : 'right';
+    if (horizontal) ctx.fillText(String(Math.round(v * 100) / 100), p, pad.t + ph + 14); else ctx.fillText(String(Math.round(v * 100) / 100), pad.l - 6, p);
+  }
+  const n = labels.length;
+  const band = (horizontal ? ph : pw) / n;
+  labels.forEach((l, i) => {
+    ctx.fillStyle = '#334155';
+    if (horizontal) { ctx.textAlign = 'right'; ctx.fillText(String(l).slice(0, 8), pad.l - 6, pad.t + band * (i + 0.5)); }
+    else { ctx.textAlign = 'center'; ctx.fillText(String(l).slice(0, 10), pad.l + band * (i + 0.5), pad.t + ph + 14); }
+  });
+  if (type === 'line') {
+    series.forEach((s, si) => {
+      ctx.strokeStyle = CHART_COLORS[si % CHART_COLORS.length]; ctx.lineWidth = 2; ctx.beginPath();
+      s.values.forEach((v, i) => { const x = pad.l + band * (i + 0.5), y = vy(v); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+      ctx.stroke();
+      ctx.fillStyle = CHART_COLORS[si % CHART_COLORS.length];
+      s.values.forEach((v, i) => { ctx.beginPath(); ctx.arc(pad.l + band * (i + 0.5), vy(v), 3, 0, Math.PI * 2); ctx.fill(); });
+    });
+    ctx.lineWidth = 1;
+    return;
+  }
+  const groupW = band * 0.7, barW = groupW / series.length;
+  series.forEach((s, si) => {
+    ctx.fillStyle = CHART_COLORS[si % CHART_COLORS.length];
+    s.values.forEach((v, i) => {
+      const off = band * i + (band - groupW) / 2 + barW * si;
+      if (horizontal) ctx.fillRect(vy(0), pad.t + off, vy(v) - vy(0), barW - 1);
+      else ctx.fillRect(pad.l + off, Math.min(vy(v), vy(0)), barW - 1, Math.abs(vy(v) - vy(0)));
+    });
+  });
+}
+
+function chartExport() {
+  const cv = document.getElementById('chart-canvas');
+  if (!cv) return;
+  cv.toBlob((blob) => { const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'chart.png'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); });
+}
+
 // --- MelPowerPoint Engine ---
 function renderPptDeck() {
   const deck = document.getElementById('ppt-deck');

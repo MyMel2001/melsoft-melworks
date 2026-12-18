@@ -431,3 +431,17 @@ body {
 input[type="range"] {
   accent-color: var(--ps-accent);
 }
+
+/* Dropdown menus */
+.ps-menu { position: relative; }
+.ps-menu-title { padding: 4px 10px; cursor: pointer; color: var(--ps-text); border-radius: 3px; }
+.ps-menu:hover .ps-menu-title { background-color: #4b5563; }
+.ps-menu-drop { display: none; position: absolute; left: 0; top: 100%; min-width: 220px; max-height: 80vh; overflow-y: auto; background: #2b2b2b; border: 1px solid #111; box-shadow: 0 8px 24px rgba(0,0,0,.6); z-index: 8000; padding: 3px 0; }
+.ps-menu:hover .ps-menu-drop { display: block; }
+.ps-menu-entry { display: flex; justify-content: space-between; gap: 24px; padding: 4px 14px; cursor: pointer; color: var(--ps-text); white-space: nowrap; }
+.ps-menu-entry:hover { background: #0284c7; color: #fff; }
+.ps-menu-entry em { color: #888; font-style: normal; font-size: 11px; }
+.ps-menu-entry:hover em { color: #cde; }
+.ps-menu-sep { height: 1px; background: #444; margin: 3px 0; }
+.ps-viewport { align-items: flex-start; justify-content: flex-start; }
+.canvas-shadow-box { margin: auto; flex: none; }

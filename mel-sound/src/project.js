@@ -11,6 +11,28 @@ class MelSoundProject {
     this.patterns = Array.isArray(patterns) ? patterns : [];
     this.patternChain = Array.isArray(patternChain) ? patternChain : [];
     this.swing = Math.max(0, Math.min(1, Number(swing) || 0));
+    // Keep generated ids unique after loading a project that already contains track-N / pattern-N ids.
+    const bump = (list, prefix, key) => {
+      for (const item of list) {
+        const m = item && typeof item.id === 'string' && item.id.startsWith(prefix) ? Number(item.id.slice(prefix.length)) : NaN;
+        if (Number.isFinite(m) && m > MelSoundProject[key]) MelSoundProject[key] = m;
+      }
+    };
+    bump(this.tracks, 'track-', 'trackSeq');
+    bump(this.patterns, 'pattern-', 'patternSeq');
+  }
+
+  // Summary used by the MCP servers: bpm, kind, counts and total song duration in seconds.
+  getSummary() {
+    const { buildSequence } = require('./audio');
+    return {
+      bpm: this.bpm,
+      kind: this.kind,
+      tracks: this.tracks.length,
+      instruments: this.instruments.length,
+      patterns: this.patterns.length,
+      durationSeconds: this.tracks.length ? buildSequence(this).duration : 0
+    };
   }
 
   static create(kind, bpm) {
@@ -25,7 +47,10 @@ class MelSoundProject {
       masterGain: data.masterGain,
       tracks: data.tracks,
       instruments: data.instruments,
-      kind: data.kind
+      kind: data.kind,
+      patterns: data.patterns,
+      patternChain: data.patternChain,
+      swing: data.swing
     });
     project.meta = data.meta || { source: 'mel-sound' };
     project.patterns = Array.isArray(data.patterns) ? data.patterns : [];
@@ -72,7 +97,8 @@ class MelSoundProject {
     return this.swing;
   }
 
-  addTrack(name, kind) {
+  // opts: { wave: 'sine'|'square'|'saw'|'triangle'|'bass'|'pluck'|'kick'|'snare'|'hat'|'clap', pan: -1..1 }
+  addTrack(name, kind, opts = {}) {
     const id = 'track-' + (++MelSoundProject.trackSeq);
     const track = {
       id,
@@ -83,12 +109,40 @@ class MelSoundProject {
       volume: 1,
       mute: false
     };
+    if (opts.wave) track.wave = String(opts.wave);
+    if (opts.pan !== undefined) track.pan = Math.max(-1, Math.min(1, Number(opts.pan) || 0));
     this.tracks.push(track);
+    // existing patterns get an empty row for the new track
+    for (const p of this.patterns) {
+      if (!Array.isArray(p.steps[id])) p.steps[id] = new Array(16).fill(0);
+    }
     return track;
+  }
+
+  setTrackWave(trackId, wave) {
+    const track = this.tracks.find((t) => t.id === trackId);
+    if (!track) return false;
+    track.wave = String(wave);
+    return true;
+  }
+
+  setTrackPan(trackId, pan) {
+    const track = this.tracks.find((t) => t.id === trackId);
+    if (!track) return false;
+    track.pan = Math.max(-1, Math.min(1, Number(pan) || 0));
+    return track.pan;
+  }
+
+  renameTrack(trackId, name) {
+    const track = this.tracks.find((t) => t.id === trackId);
+    if (!track) return false;
+    track.name = String(name || track.name);
+    return true;
   }
 
   removeTrack(trackId) {
     this.tracks = this.tracks.filter((t) => t.id !== trackId);
+    for (const p of this.patterns) delete p.steps[trackId];
   }
 
   setLyrics(trackId, lyrics) {
@@ -178,6 +232,7 @@ class MelSoundProject {
   removePattern(patternId) {
     const before = this.patterns.length;
     this.patterns = this.patterns.filter((p) => p.id !== patternId);
+    this.patternChain = this.patternChain.filter((id) => id !== patternId);
     return before - this.patterns.length;
   }
 
@@ -190,10 +245,11 @@ class MelSoundProject {
     return pattern ? pattern.id : null;
   }
 
-  addPatternToChain(patternId) {
+  // Playlist semantics: pass { allowRepeat: true } to place the same pattern several times.
+  addPatternToChain(patternId, opts = {}) {
     const pattern = this.getPattern(patternId);
     if (!pattern) return false;
-    if (this.patternChain.indexOf(patternId) !== -1) return false;
+    if (!opts.allowRepeat && this.patternChain.indexOf(patternId) !== -1) return false;
     this.patternChain.push(patternId);
     return true;
   }
@@ -202,6 +258,20 @@ class MelSoundProject {
     const before = this.patternChain.length;
     this.patternChain = this.patternChain.filter((id) => id !== patternId);
     return before - this.patternChain.length;
+  }
+
+  removeChainAt(index) {
+    if (index < 0 || index >= this.patternChain.length) return false;
+    this.patternChain.splice(index, 1);
+    return true;
+  }
+
+  moveChainEntry(from, to) {
+    const n = this.patternChain.length;
+    if (from < 0 || from >= n || to < 0 || to >= n) return false;
+    const [id] = this.patternChain.splice(from, 1);
+    this.patternChain.splice(to, 0, id);
+    return true;
   }
 
   getPatternChain() {

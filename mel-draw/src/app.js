@@ -44,6 +44,7 @@ let isTransforming = false;
 let transformBox = null; // { x, y, width, height, rotation: 0 }
 let transformActiveHandle = null;
 let transformBackupCanvas = null;
+let transformSourceRect = null; // region of the layer being transformed
 
 // Modal State
 let currentAdjustType = null;
@@ -178,7 +179,7 @@ function compositeCanvas() {
       'difference': 'difference'
     };
     mainCtx.globalCompositeOperation = compMap[layer.blendMode] || 'source-over';
-    mainCtx.drawImage(layer.canvas, 0, 0);
+    mainCtx.drawImage(typeof layerRenderSource === 'function' ? layerRenderSource(layer) : layer.canvas, 0, 0);
     mainCtx.restore();
   });
 }
@@ -190,7 +191,7 @@ function fitCanvasToViewport() {
   if (!viewport || !canvas) return;
   const availW = Math.max(50, viewport.clientWidth - 80); // .ps-viewport padding: 40px each side
   const availH = Math.max(50, viewport.clientHeight - 80);
-  const scale = Math.min(availW / docWidth, availH / docHeight);
+  const scale = (typeof viewZoom === 'number' && viewZoom > 0) ? viewZoom : Math.min(availW / docWidth, availH / docHeight);
   canvas.style.width = `${Math.max(1, Math.round(docWidth * scale))}px`;
   canvas.style.height = `${Math.max(1, Math.round(docHeight * scale))}px`;
 }
@@ -293,7 +294,8 @@ function handleMouseDown(e) {
 
   const curLayer = layers[activeLayerIndex];
   if (!curLayer || !curLayer.visible) return;
-  const ctx = curLayer.ctx;
+  if (typeof extMouseDown === 'function' && extMouseDown(e, pos, curLayer)) return;
+  const ctx = paintCtx(curLayer);
 
   if (currentTool === 'eyedropper') {
     sampleColorAt(pos.x, pos.y);
@@ -333,13 +335,14 @@ function handleMouseMove(e) {
 
   if (isTransforming && transformActiveHandle) {
     applyTransformDrag(pos.x, pos.y);
-    renderTransformOverlay();
+    renderOverlay();
     return;
   }
 
   const curLayer = layers[activeLayerIndex];
   if (!curLayer || !curLayer.visible) return;
-  const ctx = curLayer.ctx;
+  if (typeof extMouseMove === 'function' && extMouseMove(e, pos, curLayer)) return;
+  const ctx = paintCtx(curLayer);
 
   if (currentTool === 'marquee' && selectionStart) {
     marqueeMoved = true;
@@ -406,11 +409,12 @@ function handleMouseUp(e) {
 
   const curLayer = layers[activeLayerIndex];
   if (!curLayer || !curLayer.visible) return;
-  const ctx = curLayer.ctx;
+  const ctx = paintCtx(curLayer);
 
   const pos = getCanvasCoords(e);
   const w = pos.x - lastX;
   const h = pos.y - lastY;
+  if (typeof extMouseUp === 'function' && extMouseUp(e, pos, curLayer)) { compositeCanvas(); return; }
 
   if (currentTool === 'move') {
     pushHistory('Move Layer');
@@ -444,6 +448,10 @@ function handleMouseUp(e) {
 }
 
 function applyWithClip(ctx, fn) {
+  if (activeSelection && activeSelection.mask && activeSelection.width > 0 && typeof applyMaskedSelection === 'function') {
+    applyMaskedSelection(ctx, fn);
+    return;
+  }
   ctx.save();
   if (activeSelection && activeSelection.width > 0 && activeSelection.height > 0) {
     ctx.beginPath();
@@ -457,7 +465,12 @@ function applyWithClip(ctx, fn) {
 // Drawing routines
 function drawStroke(x, y, isStart) {
   const curLayer = layers[activeLayerIndex];
-  const ctx = curLayer.ctx;
+  const ctx = paintCtx(curLayer);
+  if (typeof brushHardness !== 'undefined' && brushHardness < 100 && currentTool !== 'pencil') {
+    softStroke(ctx, x, y, isStart);
+    compositeCanvas();
+    return;
+  }
 
   ctx.save();
   if (currentTool === 'eraser') {
@@ -470,6 +483,7 @@ function drawStroke(x, y, isStart) {
     ctx.fillStyle = fgColor;
   }
 
+  if (typeof maskStrokePaint === 'function') maskStrokePaint(ctx, curLayer);
   ctx.globalAlpha = brushOpacity;
   ctx.lineWidth = brushSize;
   ctx.lineCap = currentTool === 'pencil' ? 'square' : 'round';
@@ -503,9 +517,12 @@ function renderOverlay() {
   const overlay = document.getElementById('canvas-overlay');
   const ctx = overlay.getContext('2d');
   ctx.clearRect(0, 0, docWidth, docHeight);
+  if (typeof extOverlay === 'function') extOverlay(ctx);
 
   if (isTransforming && transformBox) {
     renderTransformHandles(ctx);
+  } else if (activeSelection && activeSelection.mask && activeSelection.width > 0) {
+    drawMaskAnts(ctx);
   } else if (activeSelection && activeSelection.width > 0 && activeSelection.height > 0) {
     // Marching ants dashed box
     ctx.save();
@@ -550,8 +567,9 @@ function startFreeTransform() {
       rotation: 0
     };
   } else {
-    transformBox = { x: 50, y: 50, width: docWidth - 100, height: docHeight - 100, rotation: 0 };
+    transformBox = { x: 0, y: 0, width: docWidth, height: docHeight, rotation: 0 };
   }
+  transformSourceRect = { x: transformBox.x, y: transformBox.y, width: transformBox.width, height: transformBox.height };
 }
 
 function renderTransformHandles(ctx) {
@@ -594,22 +612,43 @@ function hitTestTransform(x, y) {
 }
 
 function applyTransformDrag(x, y) {
-  if (transformActiveHandle === 'se') {
-    transformBox.width = Math.max(20, x - transformBox.x);
-    transformBox.height = Math.max(20, y - transformBox.y);
-  } else if (transformActiveHandle === 'drag') {
-    transformBox.x += (x - lastX);
-    transformBox.y += (y - lastY);
+  const b = transformBox;
+  const minSize = 20;
+  const h = transformActiveHandle;
+  if (h === 'drag') {
+    b.x += (x - lastX);
+    b.y += (y - lastY);
     lastX = x;
     lastY = y;
+    return;
+  }
+  const right = b.x + b.width;
+  const bottom = b.y + b.height;
+  if (h === 'se' || h === 'ne') {
+    b.width = Math.max(minSize, x - b.x);
+  }
+  if (h === 'se' || h === 'sw') {
+    b.height = Math.max(minSize, y - b.y);
+  }
+  if (h === 'sw' || h === 'nw') {
+    const nx = Math.min(x, right - minSize);
+    b.width = right - nx;
+    b.x = nx;
+  }
+  if (h === 'ne' || h === 'nw') {
+    const ny = Math.min(y, bottom - minSize);
+    b.height = bottom - ny;
+    b.y = ny;
   }
 }
 
 function commitFreeTransform() {
   const curLayer = layers[activeLayerIndex];
   if (curLayer && transformBackupCanvas) {
-    curLayer.ctx.clearRect(0, 0, docWidth, docHeight);
-    curLayer.ctx.drawImage(transformBackupCanvas, transformBox.x, transformBox.y, transformBox.width, transformBox.height);
+    const src = transformSourceRect || { x: 0, y: 0, width: docWidth, height: docHeight };
+    curLayer.ctx.clearRect(src.x, src.y, src.width, src.height);
+    curLayer.ctx.drawImage(transformBackupCanvas, src.x, src.y, src.width, src.height,
+      transformBox.x, transformBox.y, transformBox.width, transformBox.height);
     compositeCanvas();
     pushHistory('Free Transform');
   }
@@ -620,6 +659,7 @@ function cancelFreeTransform() {
   isTransforming = false;
   transformBox = null;
   transformBackupCanvas = null;
+  transformSourceRect = null;
   document.getElementById('opt-group-transform').style.display = 'none';
   renderOverlay();
 }
@@ -711,7 +751,7 @@ function startTextEditingAt(x, y) {
   overlay.style.position = 'fixed';
   overlay.style.left = `${rect.left + (x / docWidth) * rect.width}px`;
   overlay.style.top = `${rect.top + (y / docHeight) * rect.height}px`;
-  overlay.style.font = `${brushSize * 2}px sans-serif`;
+  overlay.style.font = textFontCss();
   overlay.style.color = fgColor;
   overlay.style.background = 'rgba(255, 255, 255, 0.92)';
   overlay.style.border = '1px dashed #38bdf8';
@@ -731,7 +771,7 @@ function startTextEditingAt(x, y) {
       const layer = layers[activeLayerIndex];
       if (layer) {
         layer.ctx.save();
-        layer.ctx.font = `${brushSize * 2}px sans-serif`;
+        layer.ctx.font = textFontCss();
         layer.ctx.fillStyle = fgColor;
         layer.ctx.fillText(text, x, y);
         layer.ctx.restore();
@@ -755,31 +795,6 @@ function startTextEditingAt(x, y) {
 
 
 // --- Filters & Adjustments ---
-function applyFilter(filterName) {
-  const curLayer = layers[activeLayerIndex];
-  if (!curLayer || !curLayer.visible) return;
-
-  const ctx = curLayer.ctx;
-  applyWithClip(ctx, () => {
-    const imgData = ctx.getImageData(0, 0, docWidth, docHeight);
-    let filtered;
-    if (filterName === 'sharpen') filtered = Filters.sharpen(imgData);
-    else if (filterName === 'blur') filtered = Filters.blur(imgData);
-    else if (filterName === 'findEdges') filtered = Filters.findEdges(imgData);
-    else if (filterName === 'emboss') filtered = Filters.emboss(imgData);
-    else if (filterName === 'grayscale') filtered = Filters.grayscale(imgData);
-    else if (filterName === 'invert') filtered = Filters.invert(imgData);
-    else if (filterName === 'sepia') filtered = Filters.sepia(imgData);
-    else if (filterName === 'threshold') filtered = Filters.threshold(imgData, 128);
-
-    if (filtered) {
-      ctx.putImageData(filtered, 0, 0);
-      compositeCanvas();
-      pushHistory(`Filter: ${filterName}`);
-    }
-  });
-}
-
 function openAdjustDialog(type) {
   currentAdjustType = type;
   const modal = document.getElementById('adjustment-modal');
@@ -907,7 +922,7 @@ function applyAdjustmentModal() {
       d[i + 1] = factor * (d[i + 1] + b - 128) + 128;
       d[i + 2] = factor * (d[i + 2] + b - 128) + 128;
     }
-    curLayer.ctx.putImageData(imgData, 0, 0);
+    putImageDataSel(curLayer.ctx, imgData);
     compositeCanvas();
     pushHistory('Brightness/Contrast');
   } else if (curLayer && currentAdjustType === 'curves') {
@@ -915,7 +930,7 @@ function applyAdjustmentModal() {
     const channel = document.getElementById('adj-curve-channel').value;
     const imgData = curLayer.ctx.getImageData(0, 0, docWidth, docHeight);
     Filters.applyCurves(imgData, { points }, channel);
-    curLayer.ctx.putImageData(imgData, 0, 0);
+    putImageDataSel(curLayer.ctx, imgData);
     compositeCanvas();
     pushHistory('Curves');
   }
@@ -935,16 +950,22 @@ function pushHistory(name) {
   const snapshot = layers.map(l => {
     const snapCanvas = createLayerCanvas();
     snapCanvas.getContext('2d').drawImage(l.canvas, 0, 0);
+    let maskCanvas = null;
+    if (l.mask) { maskCanvas = createLayerCanvas(); maskCanvas.getContext('2d').drawImage(l.mask, 0, 0); }
     return {
       name: l.name,
       visible: l.visible,
       opacity: l.opacity,
       blendMode: l.blendMode,
-      canvas: snapCanvas
+      canvas: snapCanvas,
+      mask: maskCanvas,
+      maskOff: !!l.maskOff,
+      style: l.style ? JSON.parse(JSON.stringify(l.style)) : null
     };
   });
 
-  historyStack.push({ name, snapshot });
+  const selSnap = activeSelection ? { x: activeSelection.x, y: activeSelection.y, width: activeSelection.width, height: activeSelection.height, mask: activeSelection.mask ? new Uint8ClampedArray(activeSelection.mask) : null } : null;
+  historyStack.push({ name, snapshot, docW: docWidth, docH: docHeight, selection: selSnap });
   if (historyStack.length > MAX_HISTORY) historyStack.shift();
   historyIndex = historyStack.length - 1;
 
@@ -969,17 +990,29 @@ function restoreHistory(idx) {
   const item = historyStack[idx];
   if (!item) return;
 
+  if (item.docW && (item.docW !== docWidth || item.docH !== docHeight)) {
+    docWidth = item.docW; docHeight = item.docH;
+    ['canvas-main', 'canvas-overlay'].forEach((id) => { const cv = document.getElementById(id); cv.width = docWidth; cv.height = docHeight; });
+    fitCanvasToViewport();
+  }
+  activeSelection = item.selection ? Object.assign({}, item.selection, { mask: item.selection.mask ? new Uint8ClampedArray(item.selection.mask) : undefined }) : null;
+  if (activeSelection && !activeSelection.mask) delete activeSelection.mask;
   layers = item.snapshot.map(s => {
     const c = createLayerCanvas();
     const ctx = c.getContext('2d');
     ctx.drawImage(s.canvas, 0, 0);
+    let mask = null;
+    if (s.mask) { mask = createLayerCanvas(); mask.getContext('2d').drawImage(s.mask, 0, 0); }
     return {
       name: s.name,
       visible: s.visible,
       opacity: s.opacity,
       blendMode: s.blendMode,
       canvas: c,
-      ctx
+      ctx,
+      mask,
+      maskOff: !!s.maskOff,
+      style: s.style ? JSON.parse(JSON.stringify(s.style)) : null
     };
   });
 
@@ -1028,9 +1061,21 @@ function renderLayersList() {
     const name = document.createElement('span');
     name.textContent = l.name;
     name.style.flex = '1';
+    name.ondblclick = (e) => { e.stopPropagation(); renameLayer(i); };
 
     row.appendChild(eye);
     row.appendChild(name);
+    if (l.style && Object.values(l.style).some((s) => s && s.on)) {
+      const fx = document.createElement('span'); fx.textContent = 'fx'; fx.title = 'Layer style'; fx.style.cssText = 'font-style:italic;font-size:10px;color:#fbbf24';
+      fx.onclick = (e) => { e.stopPropagation(); selectLayer(i); openLayerStyleDialog(); };
+      row.appendChild(fx);
+    }
+    if (l.mask) {
+      const mk = document.createElement('span'); mk.textContent = 'M'; mk.title = 'Layer mask (click: edit mask / layer)';
+      mk.style.cssText = 'width:16px;height:16px;line-height:16px;text-align:center;font-size:10px;border:1px solid ' + (l.editMask ? '#fbbf24' : '#666') + ';background:#111;color:#ddd';
+      mk.onclick = (e) => { e.stopPropagation(); const was = l.editMask; selectLayer(i); layers.forEach((x) => { x.editMask = false; }); l.editMask = !was; renderLayersList(); updateStatus(); };
+      row.appendChild(mk);
+    }
     list.appendChild(row);
   }
 
@@ -1194,6 +1239,9 @@ function setupShortcuts() {
     if (e.key === 't' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       startFreeTransform();
+    } else if (e.key.toLowerCase() === 'd' && (e.ctrlKey || e.metaKey) && e.shiftKey) {
+      e.preventDefault();
+      duplicateSelection();
     } else if (e.key === 'd' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       deselect();
@@ -1207,23 +1255,29 @@ function setupShortcuts() {
     } else if (e.key === 'i' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       applyFilter('invert');
+    } else if (e.key === 'c' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      copySelection();
+    } else if (e.key === 'v' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      pasteSelection();
     } else if (e.key === 'Enter' && isTransforming) {
       e.preventDefault();
       commitFreeTransform();
     } else if (e.key === 'Escape') {
       if (isTransforming) cancelFreeTransform();
       else deselect();
-    } else if (e.key === 'v' || e.key === 'V') {
+    } else if (!(e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V')) {
       setTool('move');
-    } else if (e.key === 'm' || e.key === 'M') {
+    } else if (!(e.ctrlKey || e.metaKey) && (e.key === 'm' || e.key === 'M')) {
       setTool('marquee');
-    } else if (e.key === 'b' || e.key === 'B') {
+    } else if (!(e.ctrlKey || e.metaKey) && (e.key === 'b' || e.key === 'B')) {
       setTool('brush');
-    } else if (e.key === 'e' || e.key === 'E') {
+    } else if (!(e.ctrlKey || e.metaKey) && (e.key === 'e' || e.key === 'E')) {
       setTool('eraser');
-    } else if (e.key === 'g' || e.key === 'G') {
+    } else if (!(e.ctrlKey || e.metaKey) && (e.key === 'g' || e.key === 'G')) {
       setTool('bucket');
-    } else if (e.key === 'x' || e.key === 'X') {
+    } else if (!(e.ctrlKey || e.metaKey) && (e.key === 'x' || e.key === 'X')) {
       swapColors();
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
@@ -1231,16 +1285,7 @@ function setupShortcuts() {
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
       moveSelectionWithArrowKeys(e.key);
-    } else if (e.key === 'c' && (e.ctrlKey || e.metaKey)) {
-      e.preventDefault();
-      copySelection();
-    } else if (e.key === 'v' && (e.ctrlKey || e.metaKey)) {
-      e.preventDefault();
-      pasteSelection();
-    } else if (e.key === 'd' && (e.ctrlKey || e.metaKey) && e.shiftKey) {
-      e.preventDefault();
-      duplicateSelection();
-    } else if (e.key === 't' || e.key === 'T') {
+    } else if (!(e.ctrlKey || e.metaKey) && (e.key === 't' || e.key === 'T')) {
       setTool('text');
     }
   });
@@ -1281,87 +1326,6 @@ function moveSelectionWithArrowKeys(key) {
   }
 }
 
-function deleteSelected() {
-  if (activeSelection) {
-    // Delete selected region from active layer via mask
-    const curLayer = layers[activeLayerIndex];
-    if (curLayer && curLayer.visible) {
-      applyWithClip(curLayer.ctx, () => {
-        // Paint background color to clear the selection
-        curLayer.ctx.save();
-        curLayer.ctx.fillStyle = '#ffffff';
-        curLayer.ctx.fillRect(activeSelection.x, activeSelection.y, activeSelection.width, activeSelection.height);
-        curLayer.ctx.restore();
-      });
-      compositeCanvas();
-      pushHistory('Delete Selection');
-    }
-    deselect();
-  } else {
-    // Delete selected layer
-    deleteActiveLayer();
-  }
-}
-
-function copySelection() {
-  if (activeSelection && layers[activeLayerIndex]) {
-    const curLayer = layers[activeLayerIndex];
-    const srcCanvas = document.createElement('canvas');
-    srcCanvas.width = docWidth;
-    srcCanvas.height = docHeight;
-    const srcCtx = srcCanvas.getContext('2d');
-    srcCtx.drawImage(curLayer.canvas, 0, 0);
-
-    const dstCanvas = document.createElement('canvas');
-    dstCanvas.width = docWidth;
-    dstCanvas.height = docHeight;
-    const dstCtx = dstCanvas.getContext('2d');
-    dstCtx.drawImage(srcCanvas, 0, 0);
-    dstCtx.setTransform(1, 0, 0, 1, 0, 0);
-    dstCtx.clearRect(0, 0, docWidth, docHeight);
-    dstCtx.drawImage(srcCanvas, 0, 0);
-
-    const clipboardLayer = {
-      name: `${curLayer.name} Copy`,
-      visible: true,
-      opacity: curLayer.opacity,
-      blendMode: curLayer.blendMode,
-      canvas: dstCanvas,
-      ctx: dstCtx
-    };
-    // Push to layers at end
-    layers.push(clipboardLayer);
-    activeLayerIndex = layers.length - 1;
-    renderLayersList();
-    compositeCanvas();
-    pushHistory('Copy Layer');
-  }
-}
-
-function pasteSelection() {
-  // Paste clipboard content at last position
-  const clipboardLayers = layers.filter(l => l.name && l.name.endsWith(' Copy'));
-  // Simply paste as duplicate of active layer at new location
-  // Simplified: push a new layer with current content
-  const curLayer = layers[activeLayerIndex];
-  if (curLayer) {
-    const c = createLayerCanvas();
-    c.getContext('2d').drawImage(curLayer.canvas, 0, 0);
-    layers.push({
-      name: `${curLayer.name} Paste`,
-      visible: true,
-      opacity: curLayer.opacity,
-      blendMode: curLayer.blendMode,
-      canvas: c,
-      ctx: c.getContext('2d')
-    });
-    activeLayerIndex = layers.length - 1;
-    renderLayersList();
-    compositeCanvas();
-    pushHistory('Paste Layer');
-  }
-}
-
 function duplicateSelection() {
   if (activeSelection) {
     const curLayer = layers[activeLayerIndex];
@@ -1386,7 +1350,16 @@ function savePsd() {
   const psdLayers = layers.map(layer => {
     const imgData = layer.ctx.getImageData(0, 0, w, h);
     const rgbaData = Buffer.from(imgData.data);
+    let mask = null;
+    if (layer.mask) {
+      const md = layer.mask.getContext('2d').getImageData(0, 0, w, h).data;
+      mask = Buffer.alloc(w * h);
+      for (let i = 0; i < mask.length; i++) mask[i] = md[i * 4 + 3];
+    }
     return {
+      mask,
+      maskOff: !!layer.maskOff,
+      style: styleActive(layer) ? layer.style : null,
       name: layer.name,
       top: 0,
       left: 0,
@@ -1402,7 +1375,8 @@ function savePsd() {
   const psdDoc = new PsdDocument({
     width: w,
     height: h,
-    layers: psdLayers
+    layers: psdLayers,
+    composite: document.getElementById('canvas-main').getContext('2d').getImageData(0, 0, w, h).data
   });
 
   const psdBuf = psdDoc.toBuffer();
@@ -1472,11 +1446,13 @@ function loadPsdBuffer(buf) {
       const ctx = canvas.getContext('2d');
 
       // Transfer RGBA data to canvas
-      const imgData = ctx.createImageData(psd.width, psd.height);
-      // psdLayer.rgbaData is Node Buffer, convert to Uint8Array
-      const data = new Uint8Array(psdLayer.rgbaData);
-      imgData.data.set(data);
-      ctx.putImageData(imgData, 0, 0);
+      // layer rectangles may be smaller than the document (files from other editors): place them at left/top
+      const lw = Math.max(1, psdLayer.right - psdLayer.left), lh = Math.max(1, psdLayer.bottom - psdLayer.top);
+      const imgData = ctx.createImageData(lw, lh);
+      imgData.data.set(new Uint8Array(psdLayer.rgbaData).subarray(0, lw * lh * 4));
+      const tmp = document.createElement('canvas'); tmp.width = lw; tmp.height = lh;
+      tmp.getContext('2d').putImageData(imgData, 0, 0);
+      ctx.drawImage(tmp, psdLayer.left, psdLayer.top);
 
       // Push new layer object
       layers.push({
@@ -1485,7 +1461,19 @@ function loadPsdBuffer(buf) {
         opacity: (psdLayer.opacity !== undefined ? psdLayer.opacity / 255 : 1.0),
         blendMode: psdLayer.blendMode,
         canvas: canvas,
-        ctx: ctx
+        ctx: ctx,
+        mask: (() => {
+          if (!psdLayer.mask) return null;
+          const mc = document.createElement('canvas'); mc.width = psd.width; mc.height = psd.height;
+          const mx = mc.getContext('2d'), mi = mx.createImageData(lw, lh);
+          for (let i = 0; i < lw * lh; i++) { mi.data[i * 4] = mi.data[i * 4 + 1] = mi.data[i * 4 + 2] = 255; mi.data[i * 4 + 3] = psdLayer.mask[i]; }
+          const mt = document.createElement('canvas'); mt.width = lw; mt.height = lh;
+          mt.getContext('2d').putImageData(mi, 0, 0);
+          mx.drawImage(mt, psdLayer.left, psdLayer.top);
+          return mc;
+        })(),
+        maskOff: !!psdLayer.maskOff,
+        style: psdLayer.style || null
       });
     });
 
@@ -1506,13 +1494,6 @@ function exportPng() {
   }, 'image/png');
 }
 
-function newDocument() {
-  setupInitialDocument();
-  renderLayersList();
-  renderHistory();
-  compositeCanvas();
-}
-
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -1526,5 +1507,6 @@ function downloadBlob(blob, filename) {
 
 function updateStatus() {
   const cur = layers[activeLayerIndex];
-  document.getElementById('ps-status-right').textContent = `Doc: ${docWidth} x ${docHeight} px (RGB/8) | Layer: ${cur ? cur.name : 'None'}`;
+  const z = (typeof viewZoom === 'number' && viewZoom > 0) ? ' | ' + Math.round(viewZoom * 100) + '%' : '';
+  document.getElementById('ps-status-right').textContent = `Doc: ${docWidth} x ${docHeight} px (RGB/8) | Layer: ${cur ? cur.name : 'None'}${cur && cur.editMask ? ' (mask)' : ''}${z}`;
 }

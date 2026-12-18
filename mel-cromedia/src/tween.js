@@ -98,7 +98,8 @@
     from = from || {};
     to = to || {};
     const u = ease(easeName, t);
-    const out = {};
+    // Start from a copy of the source so non-animatable props (closed, fontFamily, bold, ...) survive
+    const out = JSON.parse(JSON.stringify(from));
 
     for (const p of NUM_PROPS) {
       if (!hasProp(from, p) && !hasProp(to, p)) continue;
@@ -106,6 +107,8 @@
       const b = hasProp(to, p) ? Number(to[p]) : a;
       out[p] = lerp(a || 0, b || 0, u);
     }
+    // Opacity can never leave [0,1]
+    if (out.alpha !== undefined) out.alpha = Math.max(0, Math.min(1, out.alpha));
 
     for (const p of COLOR_PROPS) {
       if (!hasProp(from, p) && !hasProp(to, p)) continue;
@@ -124,7 +127,7 @@
 
   // Resample a polyline to exactly n points, evenly spaced by arc length.
   function resamplePolyline(points, n) {
-    const pts = (points && points.length) ? points : [{ x: 0, y: 0 }];
+    let pts = (points && points.length) ? points : [{ x: 0, y: 0 }];
     if (pts.length === 1) pts = [pts[0], pts[0]];
     if (n <= 2) return [{ x: pts[0].x, y: pts[0].y }, { x: pts[pts.length - 1].x, y: pts[pts.length - 1].y }];
 

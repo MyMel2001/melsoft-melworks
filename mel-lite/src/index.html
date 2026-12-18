@@ -8,103 +8,80 @@
 <body>
   <header class="ml-header">
     <div class="ml-brand">MelLite</div>
+    <nav class="ml-modules">
+      <button class="ml-module ml-module-on" id="ml-mod-library" onclick="setModule('library')">Library</button>
+      <button class="ml-module" id="ml-mod-develop" onclick="setModule('develop')">Develop</button>
+    </nav>
     <div class="ml-actions">
-      <button class="ml-btn" id="ml-btn-open" onclick="triggerOpen()">Open Image...</button>
-      <button class="ml-btn" id="ml-btn-save-project" onclick="saveProject()">Save Project...</button>
-      <button class="ml-btn" id="ml-btn-export" onclick="exportStandardImage()">Export Image</button>
+      <button class="ml-btn" id="ml-btn-open" onclick="triggerOpen()">Import Photos…</button>
       <button class="ml-btn" id="ml-btn-import-raw" onclick="document.getElementById('ml-raw-input').click()">Import RAW</button>
+      <button class="ml-btn" id="ml-btn-save-project" onclick="saveProject()">Save Catalog</button>
+      <button class="ml-btn" onclick="document.getElementById('ml-project-input').click()">Open Catalog</button>
+      <button class="ml-btn ml-btn-primary" id="ml-btn-export" onclick="exportStandardImage()">Export…</button>
     </div>
   </header>
 
-  <main class="ml-workspace">
-    <canvas id="ml-canvas" class="ml-canvas"></canvas>
-  </main>
+  <div class="ml-body">
+    <aside class="ml-left" id="ml-left">
+      <div class="ml-section"><div class="ml-section-title">Navigator</div><canvas id="ml-nav" width="200" height="130"></canvas></div>
+      <div class="ml-section"><div class="ml-section-title">Presets</div><div id="ml-presets" class="ml-list"></div></div>
+      <div class="ml-section"><div class="ml-section-title">History</div><div id="ml-history" class="ml-list"></div></div>
+    </aside>
 
-  <aside class="ml-panel">
-    <div class="ml-panel-title">Develop</div>
-    <label class="ml-slider-row">Exposure (EV)
-      <input type="range" id="ml-exp" min="-5" max="5" step="0.1" value="0" oninput="updateExposure(this.value)">
-      <span id="ml-exp-val">0.0</span>
-    </label>
-    <label class="ml-slider-row">Contrast
-      <input type="range" id="ml-contrast" min="0" max="255" value="0" oninput="updateContrast(this.value)">
-      <span id="ml-contrast-val">0</span>
-    </label>
-    <label class="ml-slider-row">Brightness
-      <input type="range" id="ml-brightness" min="-100" max="100" value="0" oninput="updateBrightness(this.value)">
-      <span id="ml-brightness-val">0</span>
-    </label>
-    <label class="ml-slider-row">Saturation
-      <input type="range" id="ml-saturation" min="0" max="200" value="100" oninput="updateSaturation(this.value)">
-      <span id="ml-saturation-val">100%</span>
-    </label>
-    <div class="ml-wb-row">White Balance
-      <label>R <input type="number" id="ml-wb-r" value="1.0" step="0.01" min="0.1" max="3" oninput="updateWhiteBalance()"></label>
-      <label>G <input type="number" id="ml-wb-g" value="1.0" step="0.01" min="0.1" max="3" oninput="updateWhiteBalance()"></label>
-      <label>B <input type="number" id="ml-wb-b" value="1.0" step="0.01" min="0.1" max="3" oninput="updateWhiteBalance()"></label>
-    </div>
-    <div class="ml-crop-row">Crop
-      <label>X <input type="number" id="ml-crop-x" value="0" oninput="updateCropX(this.value)"></label>
-      <label>Y <input type="number" id="ml-crop-y" value="0" oninput="updateCropY(this.value)"></label>
-      <label>W <input type="number" id="ml-crop-w" value="" oninput="updateCropW(this.value)"></label>
-      <label>H <input type="number" id="ml-crop-h" value="" oninput="updateCropH(this.value)"></label>
-      <button class="ml-btn" id="ml-btn-crop" onclick="applyCropNow()">Apply Crop</button>
-    </div>
-    <label class="ml-slider-row">Rotate
-      <select id="ml-rotate" onchange="updateRotate(this.value)">
-        <option value="0">0°</option>
-        <option value="90">90°</option>
-        <option value="180">180°</option>
-        <option value="270">270°</option>
-      </select>
-    </label>
-    <label class="ml-slider-row">Sharpen
-      <input type="range" id="ml-sharpen" min="0" max="5" step="0.1" value="0" oninput="updateSharpen(this.value)">
-      <span id="ml-sharpen-val">0</span>
-    </label>
-    <label class="ml-slider-row">Blur
-      <input type="range" id="ml-blur" min="0" max="10" step="1" value="0" oninput="updateBlur(this.value)">
-      <span id="ml-blur-val">0</span>
-    </label>
-    <label class="ml-slider-row">Pixelate
-      <input type="range" id="ml-pixelate" min="1" max="16" step="1" value="1" oninput="updatePixelate(this.value)">
-      <span id="ml-pixelate-val">1</span>
-    </label>
-    <div class="ml-border-row">Border
-      <label>Width
-        <input type="number" id="ml-border-w" value="0" min="0" max="50" oninput="updateBorder()">
-      </label>
-      <label>R <input type="number" id="ml-border-r" value="0" min="0" max="255" oninput="updateBorderColor('r', this.value)"></label>
-      <label>G <input type="number" id="ml-border-g" value="0" min="0" max="255" oninput="updateBorderColor('g', this.value)"></label>
-      <label>B <input type="number" id="ml-border-b" value="0" min="0" max="255" oninput="updateBorderColor('b', this.value)"></label>
-    </div>
-    <div class="ml-brush-row">Local Adjust (Brush)
-      <label>Size
-        <input type="range" id="ml-brush-size" min="1" max="200" step="1" value="20" oninput="updateBrushSize(this.value)">
-        <span id="ml-brush-size-val">20</span>
-      </label>
-      <button class="ml-btn" id="ml-btn-local" onclick="applyLocalNow()">Apply Local</button>
-    </div>
-    <button class="ml-btn" id="ml-btn-reset" onclick="resetAdjustments()">Reset Adjustments</button>
-    <button class="ml-btn" id="ml-btn-preview" onclick="previewAdjustments()">Preview Adjustments</button>
-    <button class="ml-btn" id="ml-btn-apply" onclick="applyAdjustments()">Apply Adjustments</button>
-    <div class="ml-status" id="ml-status">MelLite | No image open</div>
-  </aside>
+    <main class="ml-center">
+      <div class="ml-toolbar" id="ml-toolbar">
+        <button class="ml-tool" id="ml-tool-view" onclick="setTool('view')" title="View">View</button>
+        <button class="ml-tool" id="ml-tool-crop" onclick="setTool('crop')" title="Crop (R)">Crop</button>
+        <button class="ml-tool" id="ml-tool-local" onclick="setTool('local')" title="Local adjustment (K)">Local</button>
+        <span class="ml-spacer"></span>
+        <button class="ml-tool" onmousedown="showBefore(true)" onmouseup="showBefore(false)" onmouseleave="showBefore(false)" title="Hold to see the original (\)">Before</button>
+        <button class="ml-tool" onclick="undoEdit()" title="Undo (Ctrl+Z)">Undo</button>
+        <button class="ml-tool" onclick="redoEdit()" title="Redo (Ctrl+Shift+Z)">Redo</button>
+        <select id="ml-zoom" onchange="setZoom(this.value)"><option value="fit">Fit</option><option value="1">100%</option><option value="2">200%</option></select>
+      </div>
+      <div class="ml-stage" id="ml-stage">
+        <div class="ml-canvas-wrap" id="ml-canvas-wrap">
+          <canvas id="ml-canvas" class="ml-canvas"></canvas>
+          <div id="ml-crop-box" class="ml-crop-box" style="display:none"></div>
+        </div>
+        <div class="ml-grid" id="ml-grid" style="display:none"></div>
+      </div>
+      <div class="ml-filmstrip" id="ml-filmstrip"></div>
+    </main>
 
-  <label class="ml-slider-row">Export Format
-    <select id="ml-export-format" class="ml-select">
-      <option value="png">PNG</option>
-      <option value="jpeg">JPEG</option>
-      <option value="webp">WEBP</option>
-    </select>
-  </label>
+    <aside class="ml-panel" id="ml-panel">
+      <div class="ml-section"><div class="ml-section-title">Histogram</div><canvas id="ml-histogram" width="250" height="80"></canvas>
+        <div class="ml-meta" id="ml-meta">No photo selected</div></div>
 
-  <input type="file" id="ml-file-input" accept="image/*" style="display:none" onchange="handleImageFile(event)">
+      <div class="ml-section">
+        <div class="ml-section-title">Basic <button class="ml-mini" onclick="autoTone()" id="ml-btn-auto">Auto</button></div>
+        <div id="ml-basic"></div>
+      </div>
+      <div class="ml-section"><div class="ml-section-title">Presence</div><div id="ml-presence"></div></div>
+      <div class="ml-section"><div class="ml-section-title">Detail</div><div id="ml-detail"></div></div>
+      <div class="ml-section"><div class="ml-section-title">Effects</div><div id="ml-effects"></div></div>
+      <div class="ml-section">
+        <div class="ml-section-title">Geometry</div>
+        <div class="ml-row"><span>Rotate</span>
+          <select id="ml-rotate" onchange="updateRotate(this.value)"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select>
+          <button class="ml-mini" onclick="resetCrop()">Reset crop</button></div>
+        <div class="ml-row"><label><input type="checkbox" id="ml-redeye" onchange="updateRedEye(this.checked)"> Red-eye correction</label></div>
+        <div class="ml-row"><span>Border</span><input type="number" id="ml-border-w" value="0" min="0" max="50" oninput="updateBorder()"><input type="color" id="ml-border-c" value="#ffffff" oninput="updateBorder()"></div>
+      </div>
+      <div class="ml-section">
+        <div class="ml-row"><span>Export</span>
+          <select id="ml-export-format" class="ml-select"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WEBP</option></select>
+          <button class="ml-mini" id="ml-btn-reset" onclick="resetAdjustments()">Reset all</button></div>
+        <div class="ml-status" id="ml-status">MelLite | No image open</div>
+      </div>
+    </aside>
+  </div>
 
+  <input type="file" id="ml-file-input" accept="image/*" multiple style="display:none" onchange="handleImageFile(event)">
   <input type="file" id="ml-raw-input" accept=".dng,image/dng" style="display:none" onchange="importRawDng(event)">
-
   <input type="file" id="ml-project-input" accept="application/json,.json" style="display:none" onchange="loadProject(event)">
 
+  <script src="browser-cjs.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

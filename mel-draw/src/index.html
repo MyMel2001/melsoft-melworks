@@ -13,30 +13,110 @@
       <span class="ps-brand-badge">Ps</span>
       <span>MelDraw Pro</span>
     </div>
-    <!-- File -->
-    <div class="ps-menu-item" onclick="newDocument()">New</div>
-    <div class="ps-menu-item" onclick="triggerOpen()">Open PSD / Image...</div>
-    <div class="ps-menu-item" onclick="savePsd()" style="color: #38bdf8; font-weight: bold;">Save PSD</div>
-    <div class="ps-menu-item" onclick="exportPng()">Export PNG</div>
-    <!-- Edit -->
-    <div class="ps-menu-item" onclick="undo()">Undo (Ctrl+Z)</div>
-    <div class="ps-menu-item" onclick="redo()">Redo (Ctrl+Y)</div>
-    <div class="ps-menu-item" onclick="startFreeTransform()">Free Transform (Ctrl+T)</div>
-    <div class="ps-menu-item" onclick="deselect()">Deselect (Ctrl+D)</div>
-    <div class="ps-menu-item" onclick="selectSubjectAt(lastCanvasPos.x, lastCanvasPos.y)">Select Subject (Click)</div>
-    <div class="ps-menu-item" onclick="autoSelectSubjectByColor()">Select Subject by Color...</div>
-    <!-- Image / Adjustments -->
-    <div class="ps-menu-item" onclick="openAdjustDialog('brightness')">Brightness/Contrast...</div>
-    <div class="ps-menu-item" onclick="openAdjustDialog('hsv')">Hue/Saturation...</div>
-    <div class="ps-menu-item" onclick="openAdjustDialog('curves')">Curves...</div>
-    <div class="ps-menu-item" onclick="applyFilter('invert')">Invert (Ctrl+I)</div>
-    <div class="ps-menu-item" onclick="applyFilter('grayscale')">Desaturate</div>
-    <div class="ps-menu-item" onclick="applyFilter('threshold')">Threshold</div>
-    <!-- Filters -->
-    <div class="ps-menu-item" onclick="applyFilter('sharpen')">Sharpen</div>
-    <div class="ps-menu-item" onclick="applyFilter('blur')">Box Blur</div>
-    <div class="ps-menu-item" onclick="applyFilter('findEdges')">Find Edges</div>
-    <div class="ps-menu-item" onclick="applyFilter('emboss')">Emboss</div>
+    <div class="ps-menu"><div class="ps-menu-title">File</div><div class="ps-menu-drop">
+      <div class="ps-menu-entry" onclick="newDocument()"><span>New…</span><em>Ctrl+N</em></div>
+      <div class="ps-menu-entry" onclick="triggerOpen()"><span>Open PSD / Image…</span><em>Ctrl+O</em></div>
+      <div class="ps-menu-sep"></div>
+      <div class="ps-menu-entry" onclick="savePsd()"><span>Save PSD</span><em>Ctrl+S</em></div>
+      <div class="ps-menu-entry" onclick="exportPng()"><span>Export PNG</span><em></em></div>
+      <div class="ps-menu-entry" onclick="exportJpeg()"><span>Export JPEG</span><em></em></div>
+      <div class="ps-menu-entry" onclick="exportWebp()"><span>Export WebP</span><em></em></div>
+    </div></div>
+    <div class="ps-menu"><div class="ps-menu-title">Edit</div><div class="ps-menu-drop">
+      <div class="ps-menu-entry" onclick="undo()"><span>Undo</span><em>Ctrl+Z</em></div>
+      <div class="ps-menu-entry" onclick="redo()"><span>Redo</span><em>Ctrl+Y</em></div>
+      <div class="ps-menu-sep"></div>
+      <div class="ps-menu-entry" onclick="cutSelection()"><span>Cut</span><em>Ctrl+X</em></div>
+      <div class="ps-menu-entry" onclick="copySelection()"><span>Copy</span><em>Ctrl+C</em></div>
+      <div class="ps-menu-entry" onclick="pasteSelection()"><span>Paste</span><em>Ctrl+V</em></div>
+      <div class="ps-menu-entry" onclick="deleteSelected()"><span>Clear</span><em>Del</em></div>
+      <div class="ps-menu-sep"></div>
+      <div class="ps-menu-entry" onclick="fillForeground()"><span>Fill with Foreground</span><em>Alt+Bksp</em></div>
+      <div class="ps-menu-entry" onclick="fillBackground()"><span>Fill with Background</span><em>Ctrl+Bksp</em></div>
+      <div class="ps-menu-entry" onclick="openStrokeDialog()"><span>Stroke Selection…</span><em></em></div>
+      <div class="ps-menu-sep"></div>
+      <div class="ps-menu-entry" onclick="startFreeTransform()"><span>Free Transform</span><em>Ctrl+T</em></div>
+    </div></div>
+    <div class="ps-menu"><div class="ps-menu-title">Image</div><div class="ps-menu-drop">
+      <div class="ps-menu-entry" onclick="openAdjustDialog('brightness')"><span>Brightness/Contrast…</span><em></em></div>
+      <div class="ps-menu-entry" onclick="filterDialog('hsl')"><span>Hue/Saturation/Lightness…</span><em></em></div>
+      <div class="ps-menu-entry" onclick="openAdjustDialog('curves')"><span>Curves…</span><em></em></div>
+      <div class="ps-menu-entry" onclick="filterDialog('levels')"><span>Levels…</span><em>Ctrl+L</em></div>
+      <div class="ps-menu-entry" onclick="filterDialog('colorbalance')"><span>Color Balance…</span><em></em></div>
+      <div class="ps-menu-entry" onclick="filterDialog('vibrance')"><span>Vibrance…</span><em></em></div>
+      <div class="ps-menu-entry" onclick="applyFilter('autoLevels')"><span>Auto Levels</span><em></em></div>
+      <div class="ps-menu-entry" onclick="filterDialog('posterize')"><span>Posterize…</span><em></em></div>
+      <div class="ps-menu-entry" onclick="applyFilter('threshold')"><span>Threshold</span><em></em></div>
+      <div class="ps-menu-entry" onclick="applyFilter('invert')"><span>Invert</span><em>Ctrl+I</em></div>
+      <div class="ps-menu-entry" onclick="applyFilter('grayscale')"><span>Desaturate</span><em></em></div>
+      <div class="ps-menu-entry" onclick="applyFilter('sepia')"><span>Sepia</span><em></em></div>
+      <div class="ps-menu-sep"></div>
+      <div class="ps-menu-entry" onclick="openImageSizeDialog()"><span>Image Size…</span><em></em></div>
+      <div class="ps-menu-entry" onclick="openCanvasSizeDialog()"><span>Canvas Size…</span><em></em></div>
+      <div class="ps-menu-entry" onclick="rotateCanvas(90)"><span>Rotate 90° CW</span><em></em></div>
+      <div class="ps-menu-entry" onclick="rotateCanvas(270)"><span>Rotate 90° CCW</span><em></em></div>
+      <div class="ps-menu-entry" onclick="rotateCanvas(180)"><span>Rotate 180°</span><em></em></div>
+      <div class="ps-menu-entry" onclick="flipCanvas(true)"><span>Flip Canvas Horizontal</span><em></em></div>
+      <div class="ps-menu-entry" onclick="flipCanvas(false)"><span>Flip Canvas Vertical</span><em></em></div>
+      <div class="ps-menu-entry" onclick="cropToSelection()"><span>Crop to Selection</span><em></em></div>
+    </div></div>
+    <div class="ps-menu"><div class="ps-menu-title">Layer</div><div class="ps-menu-drop">
+      <div class="ps-menu-entry" onclick="addNewLayer()"><span>New Layer</span><em></em></div>
+      <div class="ps-menu-entry" onclick="layerViaCopy(false)"><span>Layer via Copy</span><em>Ctrl+J</em></div>
+      <div class="ps-menu-entry" onclick="layerViaCopy(true)"><span>Layer via Cut</span><em>Ctrl+Shift+J</em></div>
+      <div class="ps-menu-entry" onclick="duplicateActiveLayer()"><span>Duplicate Layer</span><em></em></div>
+      <div class="ps-menu-entry" onclick="deleteActiveLayer()"><span>Delete Layer</span><em></em></div>
+      <div class="ps-menu-entry" onclick="renameLayer(activeLayerIndex)"><span>Rename…</span><em></em></div>
+      <div class="ps-menu-sep"></div>
+      <div class="ps-menu-entry" onclick="addLayerMask('reveal')"><span>Add Layer Mask (Reveal All)</span><em></em></div>
+      <div class="ps-menu-entry" onclick="addLayerMask('hide')"><span>Add Layer Mask (Hide All)</span><em></em></div>
+      <div class="ps-menu-entry" onclick="addLayerMask('selection')"><span>Mask from Selection</span><em></em></div>
+      <div class="ps-menu-entry" onclick="invertLayerMask()"><span>Invert Mask</span><em></em></div>
+      <div class="ps-menu-entry" onclick="toggleLayerMask()"><span>Disable/Enable Mask</span><em></em></div>
+      <div class="ps-menu-entry" onclick="applyLayerMask()"><span>Apply Mask</span><em></em></div>
+      <div class="ps-menu-entry" onclick="deleteLayerMask()"><span>Delete Mask</span><em></em></div>
+      <div class="ps-menu-sep"></div>
+      <div class="ps-menu-entry" onclick="openLayerStyleDialog()"><span>Layer Style…</span><em></em></div>
+      <div class="ps-menu-entry" onclick="flipLayer(true)"><span>Flip Layer Horizontal</span><em></em></div>
+      <div class="ps-menu-entry" onclick="flipLayer(false)"><span>Flip Layer Vertical</span><em></em></div>
+      <div class="ps-menu-sep"></div>
+      <div class="ps-menu-entry" onclick="mergeDownLayer()"><span>Merge Down</span><em></em></div>
+      <div class="ps-menu-entry" onclick="mergeVisible()"><span>Merge Visible</span><em></em></div>
+      <div class="ps-menu-entry" onclick="flattenImage(false)"><span>Flatten Image</span><em></em></div>
+    </div></div>
+    <div class="ps-menu"><div class="ps-menu-title">Select</div><div class="ps-menu-drop">
+      <div class="ps-menu-entry" onclick="selectAll()"><span>All</span><em>Ctrl+A</em></div>
+      <div class="ps-menu-entry" onclick="deselect()"><span>Deselect</span><em>Ctrl+D</em></div>
+      <div class="ps-menu-entry" onclick="invertSelection()"><span>Inverse</span><em>Ctrl+Shift+I</em></div>
+      <div class="ps-menu-sep"></div>
+      <div class="ps-menu-entry" onclick="openFeatherDialog()"><span>Feather…</span><em></em></div>
+      <div class="ps-menu-entry" onclick="openModifyDialog(true)"><span>Expand…</span><em></em></div>
+      <div class="ps-menu-entry" onclick="openModifyDialog(false)"><span>Contract…</span><em></em></div>
+      <div class="ps-menu-sep"></div>
+      <div class="ps-menu-entry" onclick="selectSubjectAt(lastCanvasPos.x, lastCanvasPos.y)"><span>Subject (click)</span><em></em></div>
+      <div class="ps-menu-entry" onclick="autoSelectSubjectByColor()"><span>Subject by Color…</span><em></em></div>
+    </div></div>
+    <div class="ps-menu"><div class="ps-menu-title">Filter</div><div class="ps-menu-drop">
+      <div class="ps-menu-entry" onclick="filterDialog('gaussian')"><span>Gaussian Blur…</span><em></em></div>
+      <div class="ps-menu-entry" onclick="filterDialog('motion')"><span>Motion Blur…</span><em></em></div>
+      <div class="ps-menu-entry" onclick="applyFilter('blur')"><span>Box Blur</span><em></em></div>
+      <div class="ps-menu-sep"></div>
+      <div class="ps-menu-entry" onclick="applyFilter('sharpen')"><span>Sharpen</span><em></em></div>
+      <div class="ps-menu-entry" onclick="filterDialog('unsharp')"><span>Unsharp Mask…</span><em></em></div>
+      <div class="ps-menu-sep"></div>
+      <div class="ps-menu-entry" onclick="filterDialog('noise')"><span>Add Noise…</span><em></em></div>
+      <div class="ps-menu-entry" onclick="filterDialog('pixelate')"><span>Mosaic…</span><em></em></div>
+      <div class="ps-menu-entry" onclick="applyFilter('findEdges')"><span>Find Edges</span><em></em></div>
+      <div class="ps-menu-entry" onclick="applyFilter('emboss')"><span>Emboss</span><em></em></div>
+      <div class="ps-menu-entry" onclick="filterDialog('vignette')"><span>Vignette…</span><em></em></div>
+      <div class="ps-menu-entry" onclick="filterDialog('clouds')"><span>Render Clouds…</span><em></em></div>
+    </div></div>
+    <div class="ps-menu"><div class="ps-menu-title">View</div><div class="ps-menu-drop">
+      <div class="ps-menu-entry" onclick="zoomIn()"><span>Zoom In</span><em>Ctrl+=</em></div>
+      <div class="ps-menu-entry" onclick="zoomOut()"><span>Zoom Out</span><em>Ctrl+-</em></div>
+      <div class="ps-menu-entry" onclick="zoomFit()"><span>Fit on Screen</span><em>Ctrl+0</em></div>
+      <div class="ps-menu-entry" onclick="zoom100()"><span>Actual Pixels (100%)</span><em>Ctrl+1</em></div>
+    </div></div>
   </header>
 
   <!-- Contextual Options Bar -->
@@ -63,6 +143,26 @@
         <option value="lighten">Lighten</option>
         <option value="difference">Difference</option>
       </select>
+    </div>
+    <div class="opt-group" id="opt-group-hardness">
+      <label>Hardness:</label>
+      <input type="range" min="0" max="100" value="100" oninput="setHardness(this.value)" style="width: 70px;">
+      <span id="lbl-hardness" style="font-size: 11px; width: 32px;">100%</span>
+    </div>
+    <div class="opt-group" id="opt-group-shape" style="display:none">
+      <label>Shape:</label>
+      <select class="opt-select" onchange="setShapeMode(this.value)"><option value="fill">Fill</option><option value="stroke">Stroke</option><option value="both">Fill + Stroke (BG)</option></select>
+    </div>
+    <div class="opt-group" id="opt-group-gradient" style="display:none">
+      <label>Gradient:</label>
+      <select class="opt-select" onchange="setGradType(this.value)"><option value="linear">Linear</option><option value="radial">Radial</option><option value="reflected">Reflected</option><option value="diamond">Angle</option></select>
+      <select class="opt-select" onchange="setGradMode(this.value)"><option value="fgbg">FG to BG</option><option value="fgtransparent">FG to Transparent</option></select>
+    </div>
+    <div class="opt-group" id="opt-group-text" style="display:none">
+      <label>Font:</label>
+      <select class="opt-select" onchange="setTextFont(this.value)"><option value="sans-serif">Sans-serif</option><option value="serif">Serif</option><option value="monospace">Monospace</option><option value="Georgia, serif">Georgia</option><option value="Impact, sans-serif">Impact</option><option value="'Comic Sans MS', cursive">Comic Sans</option></select>
+      <label><input type="checkbox" onchange="setTextStyle('bold', this.checked)"> B</label>
+      <label><input type="checkbox" onchange="setTextStyle('italic', this.checked)"> I</label>
     </div>
     <!-- Wand / Bucket Tolerance -->
     <div class="opt-group" id="opt-group-tolerance" style="display: none;">
@@ -98,7 +198,7 @@
         <button class="btn-ps-tool" id="tool-crop" onclick="setTool('crop')" title="Crop Tool (C)">C</button>
         <button class="btn-ps-tool" id="tool-eyedropper" onclick="setTool('eyedropper')" title="Eyedropper (I)">I</button>
         <button class="btn-ps-tool active" id="tool-brush" onclick="setTool('brush')" title="Brush Tool (B)">B</button>
-        <button class="btn-ps-tool" id="tool-pencil" onclick="setTool('pencil')" title="Pencil Tool">P</button>
+        <button class="btn-ps-tool" id="tool-pencil" onclick="setTool('pencil')" title="Pencil Tool (P)">P</button>
         <button class="btn-ps-tool" id="tool-stamp" onclick="setTool('stamp')" title="Clone Stamp (S)">S</button>
         <button class="btn-ps-tool" id="tool-eraser" onclick="setTool('eraser')" title="Eraser Tool (E)">E</button>
         <button class="btn-ps-tool" id="tool-bucket" onclick="setTool('bucket')" title="Paint Bucket (G)">G</button>
@@ -108,7 +208,10 @@
         <button class="btn-ps-tool" id="tool-text" onclick="setTool('text')" title="Horizontal Type (T)">T</button>
         <button class="btn-ps-tool" id="tool-rect" onclick="setTool('rect')" title="Rectangle Shape (U)">▭</button>
         <button class="btn-ps-tool" id="tool-oval" onclick="setTool('oval')" title="Ellipse Shape (U)">○</button>
+        <button class="btn-ps-tool" id="tool-rrect" onclick="setTool('rrect')" title="Rounded Rectangle (U)">▢</button>
+        <button class="btn-ps-tool" id="tool-line" onclick="setTool('line')" title="Line (U)">╱</button>
         <button class="btn-ps-tool" id="tool-hand" onclick="setTool('hand')" title="Hand / Pan (H)">H</button>
+        <button class="btn-ps-tool" id="tool-zoom" onclick="setTool('zoom')" title="Zoom (Z) — Alt-click to zoom out">Z</button>
       </div>
 
       <!-- Color Chips -->
@@ -215,7 +318,9 @@
   <input type="file" id="file-input" accept=".psd,image/*" style="display: none;" onchange="handleFileOpen(event)">
   <input type="color" id="hidden-color-picker" style="display: none;" onchange="handleColorPick(event)">
 
+  <script src="browser-cjs.js"></script>
   <script src="filters.js"></script>
   <script src="app.js"></script>
+  <script src="tools.js"></script>
 </body>
 </html>

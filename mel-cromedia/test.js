@@ -368,10 +368,55 @@ async function runTests() {
   }
 
   // =========================================
+  // 13. Vector SWF export (ovals / paths / text) + AS3 try/finally, closures, Vector.<T>
+  // =========================================
+  {
+    const movie = new SwfMovie({ frames: [{ elements: [
+      { type: 'rect', x: 10, y: 10, width: 100, height: 50, fill: '#ef4444', stroke: '#000000', strokeWidth: 2 },
+      { type: 'oval', x: 200, y: 20, width: 80, height: 40, fill: 'rgba(0,128,255,0.5)', rotation: 30 },
+      { type: 'line', x1: 0, y1: 0, x2: 500, y2: 300, stroke: '#00ff00', strokeWidth: 3 },
+      { type: 'path', points: [{ x: 5, y: 5 }, { x: 50, y: 90 }, { x: 80, y: 20 }], stroke: '#333333', strokeWidth: 2 },
+      { type: 'text', text: 'Hello', x: 30, y: 200, fill: '#123456', fontSize: 24 },
+      { type: 'group', x: 300, y: 300, width: 40, height: 40, elements: [{ type: 'rect', x: 0, y: 0, width: 40, height: 40, fill: '#ffffff' }] }
+    ] }] });
+    const parsed = SwfMovie.parse(movie.toBuffer());
+    const codes = parsed.tags.map(t => t.code);
+    assert.strictEqual(codes.filter(c => c === 32).length, 5, 'one DefineShape3 per shape element');
+    assert.ok(codes.includes(37) && codes.includes(48), 'text exports DefineEditText + device font');
+    const as3 = require('./src/as3');
+    const tryAbc = as3.As3Compiler.compile('function f(x:int):int { try { if (x > 1) throw new Error("b"); return 1; } catch (e:Error) { return 2; } finally { trace("z"); } return 0; }', { className: 'Main' });
+    assert.ok(tryAbc.length > 100, 'try/catch/finally compiles to ABC');
+    const vecAbc = as3.As3Compiler.compile('var v = new Vector.<int>(3); v[0] = 1;', { className: 'Main' });
+    assert.ok(as3.As3Disassembler.disassemble(vecAbc).fullText.includes('applytype'), 'Vector.<T> uses applytype');
+    // closures over enclosing locals: captured variables move to an activation object on the scope chain
+    const clAbc = as3.As3Compiler.compile('function mk(start:int):Function { var n:int = start; var step:int = 2; var inc:Function = function():int { n += step; return n; }; return inc; } var c = mk(10); trace(c(), c());', { className: 'Main' });
+    const clText = as3.As3Disassembler.disassemble(clAbc).fullText;
+    assert.ok(clText.includes('newactivation'), 'enclosing method creates an activation object');
+    assert.ok(/pushscope/.test(clText) && clText.includes('newfunction'), 'closure is created over the activation scope');
+    assert.ok(clText.includes('getlex') && clText.includes('findproperty'), 'closure reaches captured variables through the scope chain');
+    const clNested = as3.As3Compiler.compile('function a(x:int) { var y = 1; function b() { function c() { y = y + x; return y; } return c; } try { throw new Error("e"); } catch (err:Error) { var f = function() { return err.message + y; }; } return b(); }', { className: 'Main' });
+    assert.ok(as3.As3Disassembler.disassemble(clNested).fullText.split('newactivation').length >= 2, 'nested closures and catch parameters compile');
+    // super.property access and LZMA-compressed (ZWS) SWF files
+    const superAbc = as3.As3Compiler.compile('class A extends Sprite { override public function get x():Number { return super.x + 1; } public function f():void { super.alpha = 0.5; super.alpha += 1; } }', { className: 'A' });
+    const superText = as3.As3Disassembler.disassemble(superAbc).fullText;
+    assert.ok(superText.includes('getsuper') && superText.includes('setsuper'), 'super.property uses getsuper / setsuper');
+    const zws = Buffer.from('WldTE7wBAABkAQAAXQAAgAAAP//8Lcv+LoRDEVj0uY1/emx8NGOUi2IT+o3UC657Fdt9hDTY6SEy9xa/NWDyNIo7+fy/iWjOyj1hXL1UIeLKo5BG76F1Q5cw/vjfD5+Wu0y1ztkQArOrwFyJTTNMyJ4A4LfSU7NRsotzBYgc4r0q56wcI7+ZqCnrowvVtYcBgs0uDV/+BIpmVZ8HODjihTL/DqOCpoQ1eXwNhPzG+xgk23c/SLhSv5w/eSCVeU7D0BL/WJ6AyP6XMevyJlygFbQxU4QXdSCz6994NU64ef6ZSQqDitI9yuZA9kqikMkS115Fft99u+eZ3PT6RqXUKELR3k8iskrv+V+9DrUlMfzACCvNwJrwo54tEyRUnpndIYlaNZFOdw/ubUw1x7/7iuwBmulZlMbVd+94iyF40Klt/MySDl86GUIfKtGpBV7psx/UmZ8R7C+4yAJU34s80/1578873K2LdkkENf6HyhY=', 'base64');
+    const zwsParsed = SwfMovie.parse(zws);
+    assert.ok(zwsParsed.tags.length > 3 && zwsParsed.tags[zwsParsed.tags.length - 1].code === 0, 'LZMA-compressed SWF decompresses and parses');
+    const rt = new as3.As3Runtime();
+    rt.execute('function f(x:int):int { var r:int = 0; try { if (x > 1) throw new Error("b"); r = 1; } catch (e:Error) { r = 2; } finally { r += 10; } return r; } trace(f(0), f(5));');
+    assert.strictEqual(rt.traces[0], '11 12');
+    const rt2 = new as3.As3Runtime();
+    rt2.execute('function mk(s:int):Function { var n:int = s; return function():int { n += 2; return n; }; } var c = mk(10); var d = mk(100); trace(c(), c(), d());');
+    assert.strictEqual(rt2.traces[0], '12 14 102', 'closures keep their own captured state at runtime');
+    console.log('✓ Vector SWF export, try/catch/finally, closures and typed Vectors');
+  }
+
+  // =========================================
   // Final Summary
   // =========================================
   console.log('\n========================================');
-  console.log('ALL 12 TESTS PASSED');
+  console.log('ALL 13 TESTS PASSED');
   console.log('========================================');
   console.log('MelCromedia Professional Studio is fully functional with:');
   console.log('  • SWF v19 binary encoder/decoder');

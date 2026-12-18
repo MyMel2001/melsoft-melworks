@@ -252,7 +252,7 @@ class MelFlsReader {
       let size = 0;
       if (id === EVENT_TEMPO) size = 2;
       else if (id === EVENT_KIND) size = 1;
-      else throw new Error('Unsupported fixed FLP event id: ' + id);
+      else size = id < 64 ? 1 : id < 128 ? 2 : 4; // FL Studio event size classes: BYTE / WORD / DWORD; unknown events are skipped
       const value = stream[pos] | (stream[pos + 1] << 8);
       if (id === EVENT_TEMPO) result.bpm = value;
       if (id === EVENT_KIND) result.kindCode = stream[pos];

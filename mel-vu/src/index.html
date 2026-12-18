@@ -7,30 +7,99 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="melvu-header">
+  <header class="mv-menubar">
     <div class="melvu-brand">MelVU</div>
     <div class="melvu-actions">
-      <button class="melvu-btn" id="melvu-btn-new" onclick="melvuNewFile()">New</button>
-      <button class="melvu-btn" id="melvu-btn-open" onclick="triggerMelvuOpen()">Open...</button>
-      <button class="melvu-btn" id="melvu-btn-save" onclick="melvuSaveFile()">Save</button>
-      <button class="melvu-btn" id="melvu-btn-save-as" onclick="triggerMelvuSaveAs()">Save As...</button>
-      <button class="melvu-btn" id="melvu-btn-format" onclick="melvuEditorAction('format')">Format</button>
-      <button class="melvu-btn" id="melvu-btn-comment" onclick="melvuEditorAction('toggleComment')">Toggle Comment</button>
+      <button class="mv-mbtn" id="melvu-btn-new" onclick="melvuNewFile()">New</button>
+      <button class="mv-mbtn" id="melvu-btn-open" onclick="triggerMelvuOpen()">Open…</button>
+      <button class="mv-mbtn" id="melvu-btn-save" onclick="melvuSaveFile()">Save</button>
+      <button class="mv-mbtn" id="melvu-btn-save-as" onclick="triggerMelvuSaveAs()">Save As…</button>
+      <span class="mv-sep"></span>
+      <button class="mv-mbtn" id="melvu-btn-format" onclick="melvuEditorAction('format')">Format</button>
+      <button class="mv-mbtn" id="melvu-btn-comment" onclick="melvuEditorAction('toggleComment')">Toggle Comment</button>
+      <button class="mv-mbtn" onclick="melvuEditorAction('find')">Find</button>
+      <button class="mv-mbtn" onclick="melvuEditorAction('replace')">Replace</button>
+      <button class="mv-mbtn" onclick="melvuTogglePanels()">Properties</button>
     </div>
   </header>
 
-  <main class="melvu-workspace" id="melvu-workspace">
-    <textarea id="melvu-editor" class="melvu-editor" spellcheck="false" placeholder="Type HTML, Markdown, CSS, JS, Python, Go..."></textarea>
-    <iframe id="melvu-preview" class="melvu-preview" sandbox="allow-same-origin"></iframe>
-  </main>
+  <div class="mv-toolbar" id="mv-toolbar">
+    <select id="mv-block" title="Paragraph format" onchange="mvFormatBlock(this.value)">
+      <option value="p">Paragraph</option><option value="h1">Heading 1</option><option value="h2">Heading 2</option>
+      <option value="h3">Heading 3</option><option value="h4">Heading 4</option><option value="h5">Heading 5</option>
+      <option value="h6">Heading 6</option><option value="pre">Preformatted</option><option value="blockquote">Quote</option><option value="address">Address</option>
+    </select>
+    <select id="mv-font" title="Font" onchange="mvCmd('fontName', this.value)">
+      <option value="">Font</option><option>Arial</option><option>Georgia</option><option>Times New Roman</option><option>Verdana</option><option>Courier New</option><option>Trebuchet MS</option>
+    </select>
+    <select id="mv-size" title="Font size" onchange="mvCmd('fontSize', this.value)">
+      <option value="">Size</option><option value="1">8pt</option><option value="2">10pt</option><option value="3">12pt</option><option value="4">14pt</option><option value="5">18pt</option><option value="6">24pt</option><option value="7">36pt</option>
+    </select>
+    <span class="mv-sep"></span>
+    <button class="mv-tb" data-cmd="bold" title="Bold (Ctrl+B)"><b>B</b></button>
+    <button class="mv-tb" data-cmd="italic" title="Italic (Ctrl+I)"><i>I</i></button>
+    <button class="mv-tb" data-cmd="underline" title="Underline (Ctrl+U)"><u>U</u></button>
+    <button class="mv-tb" data-cmd="strikeThrough" title="Strikethrough"><s>S</s></button>
+    <label class="mv-color" title="Text color">A<input type="color" id="mv-fore" value="#000000" onchange="mvCmd('foreColor', this.value)"></label>
+    <label class="mv-color mv-hl" title="Highlight color">▮<input type="color" id="mv-back" value="#ffff00" onchange="mvCmd('hiliteColor', this.value)"></label>
+    <span class="mv-sep"></span>
+    <button class="mv-tb" data-cmd="insertUnorderedList" title="Bulleted list">•≡</button>
+    <button class="mv-tb" data-cmd="insertOrderedList" title="Numbered list">1≡</button>
+    <button class="mv-tb" data-cmd="outdent" title="Outdent">Out</button>
+    <button class="mv-tb" data-cmd="indent" title="Indent">In</button>
+    <span class="mv-sep"></span>
+    <button class="mv-tb" data-cmd="justifyLeft" title="Align left">Left</button>
+    <button class="mv-tb" data-cmd="justifyCenter" title="Center">Ctr</button>
+    <button class="mv-tb" data-cmd="justifyRight" title="Align right">Right</button>
+    <button class="mv-tb" data-cmd="justifyFull" title="Justify">Just</button>
+    <span class="mv-sep"></span>
+    <button class="mv-tb" onclick="mvInsertLink()" title="Insert link">Link</button>
+    <button class="mv-tb" data-cmd="unlink" title="Remove link">Unlink</button>
+    <button class="mv-tb" onclick="mvInsertImage()" title="Insert image">Image</button>
+    <button class="mv-tb" onclick="mvInsertTable()" title="Insert table">Table</button>
+    <button class="mv-tb" data-cmd="insertHorizontalRule" title="Horizontal line">HR</button>
+    <button class="mv-tb" data-cmd="removeFormat" title="Clear formatting">Tx</button>
+    <span class="mv-sep"></span>
+    <button class="mv-tb" onclick="melvuEditorAction('undo')" title="Undo (Ctrl+Z)">Undo</button>
+    <button class="mv-tb" onclick="melvuEditorAction('redo')" title="Redo (Ctrl+Y)">Redo</button>
+  </div>
+
+  <div class="mv-doctabs" id="mv-doctabs"></div>
+
+  <div class="mv-center">
+    <main class="melvu-workspace" id="melvu-workspace">
+      <div class="mv-view" id="mv-view-visual"><iframe id="melvu-visual" class="mv-frame" sandbox="allow-same-origin"></iframe></div>
+      <div class="mv-view mv-source" id="mv-view-source" style="display:none">
+        <div class="mv-gutter" id="mv-gutter"></div>
+        <div class="mv-codewrap">
+          <pre class="mv-highlight" id="mv-highlight" aria-hidden="true"></pre>
+          <textarea id="melvu-editor" class="melvu-editor" spellcheck="false" wrap="off" placeholder="Type HTML, Markdown, CSS, JS, Python, Go..."></textarea>
+        </div>
+      </div>
+      <div class="mv-view" id="mv-view-preview" style="display:none"><iframe id="melvu-preview" class="mv-frame melvu-preview" sandbox="allow-same-origin"></iframe></div>
+    </main>
+    <aside class="mv-props" id="mv-props">
+      <div class="mv-props-title">Element properties</div>
+      <div id="mv-props-body" class="mv-props-body">Select an element in Normal or Tags view.</div>
+    </aside>
+  </div>
+
+  <div class="mv-crumbs" id="mv-crumbs"></div>
 
   <footer class="melvu-statusbar">
+    <div class="mv-modes">
+      <button class="mv-mode mv-mode-on" id="mv-mode-normal" onclick="mvSetMode('normal')">Normal</button>
+      <button class="mv-mode" id="mv-mode-tags" onclick="mvSetMode('tags')">&lt;HTML&gt; Tags</button>
+      <button class="mv-mode" id="mv-mode-source" onclick="mvSetMode('source')">Source</button>
+      <button class="mv-mode" id="mv-mode-preview" onclick="mvSetMode('preview')">Preview</button>
+    </div>
     <span id="melvu-status">MelVU | No document open</span>
     <span id="melvu-lang">HTML</span>
   </footer>
 
   <input type="file" id="melvu-file-input" accept=".html,.htm,.css,.js,.mjs,.json,.md,.markdown,.py,.go,.txt" style="display:none" onchange="handleMelvuFile(event)">
 
+  <script src="browser-cjs.js"></script>
   <script src="dom.js"></script>
   <script src="css.js"></script>
   <script src="markdown.js"></script>

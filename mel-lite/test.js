@@ -106,6 +106,67 @@ async function runTests() {
   assert.strictEqual(rgba.data[0], 4, 'MelLite RAW toRGBA scales 16-bit red to 8-bit');
   assert.strictEqual(rgba.data[1], 8, 'MelLite RAW toRGBA scales 16-bit green to 8-bit');
   assert.strictEqual(rgba.data[2], 12, 'MelLite RAW toRGBA scales 16-bit blue to 8-bit');
+  // RAW: compression (PackBits / LZW / Deflate), predictor, tiles, 12-bit packed samples, gray and CFA data
+  {
+    const zlib = require('zlib');
+    const packBitsEnc = (b) => { const o = []; for (let i = 0; i < b.length; i += 128) { const n = Math.min(128, b.length - i); o.push(n - 1, ...b.subarray(i, i + n)); } return Buffer.from(o); };
+    const lzwEnc = (b) => {
+      const out = []; let bitBuf = 0, bitCnt = 0, width = 9;
+      const emit = (code) => { bitBuf = (bitBuf << width) | code; bitCnt += width; while (bitCnt >= 8) { out.push((bitBuf >> (bitCnt - 8)) & 255); bitCnt -= 8; } bitBuf &= (1 << bitCnt) - 1; };
+      let table = new Map(), next = 258; emit(256);
+      let w = '';
+      for (const byte of b) {
+        const wc = w + String.fromCharCode(byte);
+        if (wc.length === 1 || table.has(wc)) { w = wc; continue; }
+        emit(w.length === 1 ? w.charCodeAt(0) : table.get(w));
+        table.set(wc, next++);
+        if (next + 1 >= 4095) { emit(256); table = new Map(); next = 258; width = 9; }
+        else if (next + 1 > 2048) width = 12; else if (next + 1 > 1024) width = 11; else if (next + 1 > 512) width = 10;
+        w = String.fromCharCode(byte);
+      }
+      if (w) emit(w.length === 1 ? w.charCodeAt(0) : table.get(w));
+      emit(257); if (bitCnt) out.push((bitBuf << (8 - bitCnt)) & 255);
+      return Buffer.from(out);
+    };
+    const tiff = (o) => {
+      const entries = [[256, 4, o.width], [257, 4, o.height], [258, 3, o.bits], [259, 3, o.comp || 1], [262, 3, o.photo || 2], [277, 3, o.spp]];
+      if (o.predictor) entries.push([317, 3, o.predictor]);
+      if (o.tiled) entries.push([322, 4, o.tw], [323, 4, o.th]);
+      if (o.cfa) entries.push([33422, 1, 0]);
+      const chunkTagO = o.tiled ? 324 : 273, chunkTagC = o.tiled ? 325 : 279;
+      const n = entries.length + 2, ifdSize = 2 + n * 12 + 4, dataStart = 8 + ifdSize;
+      const arrOffsets = dataStart, arrCounts = dataStart + o.chunks.length * 4, cfaAt = arrCounts + o.chunks.length * 4, pix = cfaAt + 4;
+      let cur = pix; const offs = o.chunks.map((c) => { const v = cur; cur += c.length; return v; });
+      const b = Buffer.alloc(cur); b.write('II', 0); b.writeUInt16LE(42, 2); b.writeUInt32LE(8, 4); b.writeUInt16LE(n, 8);
+      let p = 10; const ent = (tag, type, count, value) => { b.writeUInt16LE(tag, p); b.writeUInt16LE(type, p + 2); b.writeUInt32LE(count, p + 4); if (type === 3 && count === 1) b.writeUInt16LE(value, p + 8); else b.writeUInt32LE(value, p + 8); p += 12; };
+      entries.forEach(([t, ty, v]) => { if (t === 33422) { b.writeUInt16LE(t, p); b.writeUInt16LE(1, p + 2); b.writeUInt32LE(4, p + 4); Buffer.from(o.cfa).copy(b, p + 8); p += 12; } else ent(t, ty, 1, v); });
+      ent(chunkTagO, 4, o.chunks.length, o.chunks.length === 1 ? offs[0] : arrOffsets); ent(chunkTagC, 4, o.chunks.length, o.chunks.length === 1 ? o.chunks[0].length : arrCounts);
+      b.writeUInt32LE(0, p);
+      o.chunks.forEach((c, i) => { b.writeUInt32LE(offs[i], arrOffsets + i * 4); b.writeUInt32LE(c.length, arrCounts + i * 4); c.copy(b, offs[i]); });
+      if (o.cfa) Buffer.from(o.cfa).copy(b, cfaAt);
+      return new Uint8Array(b);
+    };
+    const W = 6, H = 4, px = Buffer.alloc(W * H * 3); for (let i = 0; i < px.length; i++) px[i] = (i * 7) & 255;
+    const expectPx = (raw) => { const r = MelRawImportEngine.parseDng(raw); assert.strictEqual(Buffer.compare(Buffer.from(r.data), px), 0); };
+    expectPx(tiff({ width: W, height: H, bits: 8, spp: 3, comp: 32773, chunks: [packBitsEnc(px)] }));
+    expectPx(tiff({ width: W, height: H, bits: 8, spp: 3, comp: 5, chunks: [lzwEnc(px)] }));
+    expectPx(tiff({ width: W, height: H, bits: 8, spp: 3, comp: 8, chunks: [zlib.deflateSync(px)] }));
+    const diff = Buffer.from(px); for (let y = 0; y < H; y++) for (let x = W - 1; x > 0; x--) for (let c = 0; c < 3; c++) diff[(y * W + x) * 3 + c] = (px[(y * W + x) * 3 + c] - px[(y * W + x - 1) * 3 + c]) & 255;
+    expectPx(tiff({ width: W, height: H, bits: 8, spp: 3, comp: 8, predictor: 2, chunks: [zlib.deflateSync(diff)] }));
+    // 3x2 tiles of 2x2 pixels
+    const tiles = []; for (let ty = 0; ty < 2; ty++) for (let tx = 0; tx < 3; tx++) { const t = Buffer.alloc(2 * 2 * 3); for (let r = 0; r < 2; r++) px.copy(t, r * 6, ((ty * 2 + r) * W + tx * 2) * 3, ((ty * 2 + r) * W + tx * 2) * 3 + 6); tiles.push(t); }
+    expectPx(tiff({ width: W, height: H, bits: 8, spp: 3, tiled: true, tw: 2, th: 2, chunks: tiles }));
+    // 12-bit packed gray: values 0..4095 scaled to 8 bit
+    const g12 = Buffer.alloc(Math.ceil(W * H * 12 / 8)); const vals = []; for (let i = 0; i < W * H; i++) { const v = (i * 170) & 4095; vals.push(v); for (let k = 0; k < 12; k++) { const bp = i * 12 + k; if ((v >> (11 - k)) & 1) g12[bp >> 3] |= 1 << (7 - (bp & 7)); } }
+    const rawG = MelRawImportEngine.parseDng(tiff({ width: W, height: H, bits: 12, spp: 1, photo: 1, chunks: [g12] })), rgbaG = MelRawImportEngine.toRGBA(rawG);
+    assert.strictEqual(rawG.maxValue, 4095); assert.strictEqual(rgbaG.data[0], 0); assert.strictEqual(rgbaG.data[4], Math.round(vals[1] * 255 / 4095), '12-bit gray scales to 8-bit');
+    // Bayer RGGB mosaic of a flat colour demosaics back to that colour
+    const cfaData = Buffer.alloc(8 * 8); for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) cfaData[y * 8 + x] = [[200, 100], [100, 50]][y & 1][x & 1];
+    const rgbaC = MelRawImportEngine.toRGBA(MelRawImportEngine.parseDng(tiff({ width: 8, height: 8, bits: 8, spp: 1, photo: 32803, cfa: [0, 1, 1, 2], chunks: [cfaData] })));
+    const mid = (4 * 8 + 4) * 4; assert.deepStrictEqual([rgbaC.data[mid], rgbaC.data[mid + 1], rgbaC.data[mid + 2]], [200, 100, 50], 'CFA data demosaics to RGB');
+    console.log('✓ MelLite RAW compression, tiles, bit depths and CFA validated');
+  }
+
   let rawErr = false;
   try { MelRawImportEngine.parseDng(new Uint8Array([0, 1])); } catch (e) { rawErr = true; }
   assert.ok(rawErr, 'MelLite RAW reader rejects short files');

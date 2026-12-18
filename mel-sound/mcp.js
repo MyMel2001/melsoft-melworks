@@ -1,6 +1,6 @@
 // MelSound MCP Server - stdio JSON-RPC bridge for DAW operations
 const { MelSoundProject } = require('./src/project');
-const { MelWav } = require('./src/wav');
+const { writeWav } = require('./src/wav');
 
 function listTools() {
   return [
@@ -34,21 +34,21 @@ async function callTool(name, args) {
   if (name === 'melsound_project_summary') {
     const raw = (args && args.project) || '{}';
     const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    const proj = new MelSoundProject(parsed);
+    const proj = MelSoundProject.deserialize(parsed);
     const summary = proj.getSummary();
     return { content: [{ type: 'text', text: JSON.stringify({ tool: name, result: summary }) }], isError: false };
   }
 
   if (name === 'melsound_render_tone') {
-    const freq = (args && args.frequency) || 440;
-    const dur = (args && args.duration) || 1.0;
+    const freq = Math.max(1, Math.min(20000, Number(args && args.frequency) || 440));
+    const dur = Math.max(0.01, Math.min(60, Number(args && args.duration) || 1.0));
     const sampleRate = 44100;
     const numSamples = Math.floor(sampleRate * dur);
     const pcm = new Float32Array(numSamples);
     for (let i = 0; i < numSamples; i++) {
       pcm[i] = Math.sin(2 * Math.PI * freq * (i / sampleRate)) * 0.5;
     }
-    const wav = MelWav.encode(pcm, sampleRate);
+    const wav = writeWav(pcm, sampleRate);
     return {
       content: [{ type: 'text', text: JSON.stringify({ tool: name, result: { samples: numSamples, size: wav.length, base64: wav.toString('base64') } }) }],
       isError: false
@@ -59,6 +59,9 @@ async function callTool(name, args) {
 }
 
 async function handleRequest(message) {
+  if (!message || typeof message !== 'object' || Array.isArray(message)) {
+    return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } };
+  }
   const method = message.method;
   if (method === 'initialize') {
     return {
@@ -71,15 +74,24 @@ async function handleRequest(message) {
       }
     };
   }
-  if (method === 'notifications/initialized') return null;
+  if (typeof method === 'string' && method.startsWith('notifications/')) return null;
   if (method === 'ping') return { jsonrpc: '2.0', id: message.id, result: {} };
   if (method === 'tools/list') return { jsonrpc: '2.0', id: message.id, result: { tools: listTools() } };
   if (method === 'tools/call') {
     const tool = (message.params && message.params.name) || '';
     const args = (message.params && message.params.arguments) || {};
-    const callResult = await callTool(tool, args);
+    let callResult;
+    try {
+      callResult = await callTool(tool, args);
+    } catch (err) {
+      callResult = {
+        content: [{ type: 'text', text: JSON.stringify({ tool, error: (err && err.message) ? err.message : String(err) }) }],
+        isError: true
+      };
+    }
     return { jsonrpc: '2.0', id: message.id, result: callResult };
   }
+  if (message.id === undefined) return null; // unknown notification: never reply
   return { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: `Method not found: ${method}` } };
 }
 
@@ -90,12 +102,19 @@ if (require.main === module) {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
   rl.on('line', async (line) => {
     if (!line.trim()) return;
+    let req;
     try {
-      const req = JSON.parse(line);
+      req = JSON.parse(line);
+    } catch (err) {
+      console.log(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }));
+      return;
+    }
+    try {
       const res = await handleRequest(req);
       if (res) console.log(JSON.stringify(res));
     } catch (err) {
-      console.log(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }));
+      const id = (req && req.id !== undefined) ? req.id : null;
+      console.log(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32603, message: 'Internal error: ' + ((err && err.message) || err) } }));
     }
   });
 }

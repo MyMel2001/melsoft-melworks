@@ -87,6 +87,17 @@ function runTests() {
   assert.strictEqual(parsedFlp.kind, 'vocal', 'MelSound FLP roundtrip preserves kind');
   assert.strictEqual(parsedFlp.name, 'Test Vocal Project', 'MelSound FLP roundtrip preserves name');
 
+  // unknown fixed-size FL events (BYTE / WORD / DWORD classes) are skipped instead of rejected
+  {
+    const stream = Buffer.from(flpBuf.slice(22));
+    const extra = Buffer.from([0x20, 7, 0x45, 1, 2, 0x90, 1, 2, 3, 4]);
+    const merged = Buffer.concat([Buffer.from(flpBuf.slice(0, 22)), extra, stream]);
+    merged.writeUInt32LE(stream.length + extra.length, 18);
+    const skipped = MelFlsReader.parse(merged);
+    assert.strictEqual(skipped.bpm, 140, 'FLP reader skips unknown fixed-size events');
+    assert.strictEqual(skipped.name, 'Test Vocal Project', 'FLP reader keeps parsing after unknown events');
+  }
+
   const badFlp = new Uint8Array([0x00, 0x01, 0x02]);
   let flpErr = false;
   try { MelFlsReader.parse(badFlp); } catch (e) { flpErr = true; }

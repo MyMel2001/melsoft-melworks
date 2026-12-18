@@ -2145,6 +2145,10 @@ async function saveFla() {
         index: idx,
         duration: 1,
         isKeyframe: f.isKeyframe,
+        isBlank: f.isBlank,
+        isTween: f.isTween,
+        isShapeTween: f.isShapeTween,
+        ease: f.ease,
         actions: f.actions || '',
         elements: f.elements || []
       }))
@@ -2171,12 +2175,17 @@ function exportSwf() {
       const els = getRenderElements(layers.indexOf(layer), f);
       els.forEach(el => frameElements.push(el));
     });
-    if (frameElements.length > 0 || frameActions) {
-      movieFrames.push({
-        elements: frameElements,
-        actions: frameActions
-      });
-    }
+    // Keep empty frames: dropping them would shift every later frame earlier in the timeline
+    movieFrames.push({
+      elements: frameElements,
+      actions: frameActions
+    });
+  }
+  // Trim trailing frames that hold nothing
+  while (movieFrames.length > 1) {
+    const last = movieFrames[movieFrames.length - 1];
+    if (last.elements.length === 0 && !last.actions) movieFrames.pop();
+    else break;
   }
 
   const movie = new SwfMovie({
@@ -2187,12 +2196,36 @@ function exportSwf() {
     height: stageHeight,
     fps: fps,
     backgroundColor: parseHexColor(stageBgColor),
+    resolveChildren: getChildren,
     frames: movieFrames
   });
 
   const swfBuf = movie.toBuffer();
   downloadBlob(new Blob([swfBuf], { type: 'application/x-shockwave-flash' }), 'movie.swf');
   logTrace(`[SWF] Exported movie.swf (${swfBuf.length} bytes, SWF v19, AS3 / AVM2 enabled)`);
+}
+
+// Turn a sparse list of XFL keyframes (index + duration) into the editor's dense per-frame array.
+function expandFlaFrames(flaFrames) {
+  const dense = [];
+  for (let i = 0; i < MAX_FRAMES; i++) {
+    dense.push({ isKeyframe: false, isBlank: false, isTween: false, isShapeTween: false, elements: [], actions: '' });
+  }
+  const sorted = flaFrames.slice().sort((a, b) => a.index - b.index);
+  sorted.forEach((f) => {
+    if (f.index < 0 || f.index >= MAX_FRAMES) return;
+    dense[f.index] = {
+      isKeyframe: f.isKeyframe !== false,
+      isBlank: !!f.isBlank || ((f.elements || []).length === 0 && f.isKeyframe !== false && !f.actions),
+      isTween: !!f.isTween,
+      isShapeTween: !!f.isShapeTween,
+      ease: f.ease,
+      elements: f.elements || [],
+      actions: f.actions || ''
+    };
+  });
+  if (dense[0] && !dense[0].isKeyframe) dense[0].isKeyframe = true;
+  return dense;
 }
 
 async function handleOpenFla(event) {
@@ -2205,7 +2238,8 @@ async function handleOpenFla(event) {
     stageHeight = project.height;
     fps = project.frameRate;
     stageBgColor = project.backgroundColor;
-    layers = project.layers;
+    layers = project.layers.map(l => Object.assign({}, l, { frames: expandFlaFrames(l.frames) }));
+    if (project.symbols && project.symbols.length) library = project.symbols;
     document.getElementById('stage-w-input').value = stageWidth;
     document.getElementById('stage-h-input').value = stageHeight;
     document.getElementById('stage-fps-input').value = fps;

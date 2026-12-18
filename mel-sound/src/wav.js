@@ -39,6 +39,11 @@ function renderSequenceWav(project, sampleRate = 44100) {
     const durSamples = Math.max(1, Math.floor(e.duration * sampleRate));
     const freq = noteToFreq(e.midi);
     const vol = Math.max(0, Math.min(1, e.volume === undefined ? 1 : e.volume)) * 0.8 * master;
+    if (e.wave) {
+      const voice = require('./synth').renderVoice(e.wave, freq, e.duration, sampleRate);
+      for (let s = 0; s < voice.length && startSample + s < totalSamples; s++) clean[startSample + s] += vol * voice[s];
+      continue;
+    }
     const release = Math.max(1, Math.floor(0.05 * sampleRate));
     for (let s = 0; s < durSamples && startSample + s < totalSamples; s++) {
       const t = s / sampleRate;

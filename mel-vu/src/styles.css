@@ -1,102 +1,62 @@
-/* MelVU - Visual Web Studio styles */
-body {
-  margin: 0;
-  font-family: 'Segoe UI', Arial, sans-serif;
-  background: #0f172a;
-  color: #e2e8f0;
-  overflow: hidden;
-  height: 100vh;
-  display: flex;
-  flex-direction: column;
-}
+/* MelVU - Visual Web Studio (NVU / Dreamweaver-style light chrome) */
+:root { --chrome: #ece9e2; --chrome2: #dfdbd2; --line: #b9b3a6; --accent: #2b6cb0; --text: #222; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; font-size: 12px; background: var(--chrome); color: var(--text); overflow: hidden; }
+button, select, input { font-family: inherit; font-size: 12px; }
 
-.melvu-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 16px;
-  background: linear-gradient(180deg, #1e293b 0%, #16213a 100%);
-  border-bottom: 1px solid #334155;
-}
+.mv-menubar { display: flex; align-items: center; gap: 14px; padding: 4px 10px; background: linear-gradient(#f7f5f0, var(--chrome2)); border-bottom: 1px solid var(--line); }
+.melvu-brand { font-weight: 800; color: var(--accent); font-size: 15px; letter-spacing: .3px; }
+.melvu-actions { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.mv-mbtn { background: transparent; border: 1px solid transparent; border-radius: 3px; padding: 3px 9px; cursor: pointer; color: var(--text); }
+.mv-mbtn:hover { background: #fff; border-color: var(--line); }
+.mv-sep { width: 1px; height: 18px; background: var(--line); margin: 0 4px; display: inline-block; }
 
-.melvu-brand {
-  font-size: 18px;
-  font-weight: 700;
-  color: #38bdf8;
-  letter-spacing: 0.2px;
-}
+.mv-toolbar { display: flex; align-items: center; gap: 3px; padding: 4px 8px; background: var(--chrome); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.mv-toolbar select { height: 24px; border: 1px solid var(--line); background: #fff; border-radius: 2px; }
+.mv-tb { min-width: 26px; height: 24px; padding: 0 6px; background: linear-gradient(#fff, #e9e6de); border: 1px solid var(--line); border-radius: 3px; cursor: pointer; color: var(--text); }
+.mv-tb:hover { border-color: var(--accent); }
+.mv-tb.mv-active { background: #cfe0f3; border-color: var(--accent); }
+.mv-color { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 24px; border: 1px solid var(--line); border-radius: 3px; background: linear-gradient(#fff, #e9e6de); font-weight: 700; cursor: pointer; }
+.mv-color input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.mv-hl { color: #c99a00; }
 
-.melvu-actions {
-  display: flex;
-  gap: 8px;
-}
+.mv-doctabs { display: flex; gap: 2px; padding: 4px 8px 0; background: var(--chrome2); border-bottom: 1px solid var(--line); min-height: 26px; }
+.mv-doctab { padding: 4px 12px; background: #d1ccc1; border: 1px solid var(--line); border-bottom: none; border-radius: 4px 4px 0 0; cursor: pointer; display: flex; gap: 8px; align-items: center; }
+.mv-doctab.mv-on { background: #fff; font-weight: 600; }
+.mv-doctab .mv-x { color: #777; }
+.mv-doctab .mv-x:hover { color: #c00; }
 
-.melvu-btn {
-  padding: 7px 14px;
-  background: #0f172a;
-  color: #e2e8f0;
-  border: 1px solid #334155;
-  border-radius: 6px;
-  font-weight: 600;
-  font-size: 12px;
-  cursor: pointer;
-}
+.mv-center { flex: 1; display: flex; min-height: 0; }
+.melvu-workspace { flex: 1; min-width: 0; position: relative; background: #fff; }
+.mv-view { position: absolute; inset: 0; display: flex; }
+.mv-frame { width: 100%; height: 100%; border: 0; background: #fff; }
 
-.melvu-btn:hover {
-  background: #1e293b;
-}
+.mv-source { background: #fff; }
+.mv-gutter { width: 44px; background: #f1efe9; border-right: 1px solid var(--line); color: #888; font: 12px/1.5 Consolas, 'SF Mono', Menlo, monospace; text-align: right; padding: 8px 6px 8px 0; overflow: hidden; white-space: pre; user-select: none; }
+.mv-codewrap { position: relative; flex: 1; min-width: 0; }
+.mv-highlight, .melvu-editor { position: absolute; inset: 0; margin: 0; padding: 8px 10px; border: 0; font: 12px/1.5 Consolas, 'SF Mono', Menlo, monospace; white-space: pre; overflow: auto; tab-size: 2; }
+.mv-highlight { color: #1f2328; pointer-events: none; overflow: hidden; }
+.melvu-editor { background: transparent; color: transparent; caret-color: #111; resize: none; outline: none; }
+.melvu-editor::selection { background: rgba(43,108,176,.28); }
+.tk-tag { color: #116329; } .tk-attr { color: #0550ae; } .tk-str { color: #0a3069; } .tk-com { color: #6e7781; font-style: italic; } .tk-kw { color: #cf222e; } .tk-num { color: #953800; }
 
-.melvu-btn:focus-visible {
-  outline: 2px solid #38bdf8;
-  outline-offset: 2px;
-}
+.mv-props { width: 220px; border-left: 1px solid var(--line); background: var(--chrome); display: flex; flex-direction: column; overflow-y: auto; }
+.mv-props.melvu-hidden { display: none; }
+.mv-props-title { padding: 5px 8px; font-weight: 700; background: var(--chrome2); border-bottom: 1px solid var(--line); }
+.mv-props-body { padding: 8px; color: #555; }
+.mv-prop { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+.mv-prop label { font-size: 10px; text-transform: uppercase; color: #777; }
+.mv-prop input { border: 1px solid var(--line); border-radius: 2px; padding: 3px 5px; background: #fff; }
+.mv-tagname { font: 700 13px Consolas, monospace; color: #116329; margin-bottom: 8px; }
 
-.melvu-workspace {
-  flex: 1;
-  display: flex;
-  min-height: 0;
-  background: #020617;
-}
+.mv-crumbs { padding: 3px 10px; background: var(--chrome2); border-top: 1px solid var(--line); font: 11px Consolas, 'SF Mono', monospace; min-height: 22px; display: flex; gap: 4px; align-items: center; }
+.mv-crumb { background: #fff; border: 1px solid var(--line); border-radius: 3px; padding: 0 6px; cursor: pointer; color: #116329; }
+.mv-crumb:hover { border-color: var(--accent); }
 
-.melvu-editor {
-  flex: 1;
-  width: 50%;
-  height: 100%;
-  background: #020617;
-  color: #e2e8f0;
-  border: none;
-  outline: none;
-  resize: none;
-  padding: 12px;
-  font-family: 'Cascadia Code', Consolas, Menlo, monospace;
-  font-size: 13px;
-  line-height: 1.5;
-  tab-size: 2;
-}
-
-.melvu-editor.melvu-hidden {
-  display: none;
-}
-
-.melvu-preview {
-  flex: 1;
-  width: 50%;
-  height: 100%;
-  border: none;
-  background: #ffffff;
-}
-
-.melvu-statusbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 5px 14px;
-  background: #1e293b;
-  border-top: 1px solid #334155;
-  font-size: 11px;
-  color: #94a3b8;
-}
-
-.melvu-statusbar span:last-child {
-  color: #38bdf8;
-}
+.melvu-statusbar { display: flex; align-items: center; gap: 16px; padding: 0 8px 0 0; background: var(--chrome2); border-top: 1px solid var(--line); height: 28px; }
+.mv-modes { display: flex; height: 100%; }
+.mv-mode { border: none; border-right: 1px solid var(--line); background: transparent; padding: 0 14px; cursor: pointer; color: #444; }
+.mv-mode:hover { background: #eae6dc; }
+.mv-mode-on { background: #fff; font-weight: 700; box-shadow: inset 0 3px 0 var(--accent); }
+#melvu-status { flex: 1; color: #555; }
+#melvu-lang { color: #555; font-weight: 600; }

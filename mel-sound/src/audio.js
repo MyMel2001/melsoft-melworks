@@ -13,7 +13,7 @@ function collectPatternEvents(pattern, tracks, stepDuration, swing) {
       const note = steps[s];
       if (!note) continue;
       const shiftedStep = s + (s % 2 === 1 ? swing : 0);
-      events.push({ trackId: track.id, patternId: pattern ? pattern.id : null, step: s, shiftedStep, time: shiftedStep * stepDuration, duration: stepDuration * 0.9, midi: note, volume: track.volume === undefined ? 1 : track.volume });
+      events.push({ trackId: track.id, patternId: pattern ? pattern.id : null, step: s, shiftedStep, time: shiftedStep * stepDuration, duration: stepDuration * 0.9, midi: note, volume: track.volume === undefined ? 1 : track.volume, wave: track.wave, pan: track.pan || 0 });
     }
   }
   return events;
@@ -46,6 +46,12 @@ class MelSoundPlayer {
   constructor() {
     this.ctx = null;
     this.masterGain = null;
+    this.sources = [];
+    this.voiceCache = new Map();
+    this.startTime = 0;
+    this.seq = null;
+    this.looping = false;
+    this.playing = false;
   }
 
   ensureContext() {
@@ -61,39 +67,124 @@ class MelSoundPlayer {
     return this.ctx;
   }
 
-  play(project) {
+  setMasterGain(g) {
+    if (this.masterGain) this.masterGain.gain.value = Math.max(0, Math.min(2, g)) * 0.8;
+  }
+
+  // Pre-rendered voice buffer (same synth as the WAV exporter)
+  voiceBuffer(wave, midi, duration) {
+    const { renderVoice } = require('./synth');
+    const ctx = this.ctx;
+    const key = wave + '|' + midi + '|' + Math.round(duration * 1000);
+    let buf = this.voiceCache.get(key);
+    if (!buf) {
+      const data = renderVoice(wave, noteToFrequency(midi), duration, ctx.sampleRate);
+      buf = ctx.createBuffer(1, data.length, ctx.sampleRate);
+      buf.copyToChannel(data, 0);
+      this.voiceCache.set(key, buf);
+    }
+    return buf;
+  }
+
+  // Schedule one pass of the project. options.loop repeats the pass until stop().
+  play(project, options = {}) {
     const ctx = this.ensureContext();
+    this.stop(true);
     const seq = buildSequence(project);
-    const now = ctx.currentTime;
-    for (const e of seq.events) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.value = noteToFrequency(e.midi);
-      gain.gain.setValueAtTime(0, now + e.time);
-      gain.gain.linearRampToValueAtTime(0.8 * (e.volume || 1), now + e.time + 0.01);
-      gain.gain.linearRampToValueAtTime(0, now + e.time + e.duration);
-      osc.connect(gain);
-      gain.connect(this.masterGain);
-      osc.start(now + e.time);
-      osc.stop(now + e.time + e.duration);
-      const osc2 = ctx.createOscillator();
-      const gain2 = ctx.createGain();
-      osc2.type = 'sawtooth';
-      osc2.frequency.value = noteToFrequency(e.midi);
-      gain2.gain.value = 0.25;
-      osc2.connect(gain2);
-      gain2.connect(this.masterGain);
-      osc2.start(now + e.time);
-      osc2.stop(now + e.time + e.duration);
+    this.seq = seq;
+    this.looping = !!options.loop;
+    this.playing = true;
+    const lead = 0.05;
+    this.startTime = ctx.currentTime + lead;
+    this.masterGain.gain.cancelScheduledValues(ctx.currentTime);
+    this.masterGain.gain.value = 0.8 * Math.max(0, Math.min(2, (project && project.masterGain) || 1));
+    this.scheduleEvents(seq, this.startTime);
+    if (this.looping) {
+      this.loopTimer = setInterval(() => {
+        if (!this.playing) return;
+        const passLen = seq.duration;
+        const elapsed = ctx.currentTime - this.startTime;
+        if (elapsed >= passLen - 0.2) {
+          this.startTime += passLen;
+          this.scheduleEvents(buildSequence(project), this.startTime);
+        }
+      }, 50);
     }
     return seq;
   }
 
-  stop() {
-    if (this.ctx && this.masterGain) {
-      this.masterGain.gain.setValueAtTime(0, this.ctx.currentTime);
-      this.masterGain.gain.linearRampToValueAtTime(0.8, this.ctx.currentTime + 0.05);
+  scheduleEvents(seq, at) {
+    const ctx = this.ctx;
+    for (const e of seq.events) {
+      const t0 = at + e.time;
+      if (t0 < ctx.currentTime - 0.01) continue;
+      let src;
+      let outNode;
+      const gain = ctx.createGain();
+      if (e.wave) {
+        src = ctx.createBufferSource();
+        src.buffer = this.voiceBuffer(e.wave, e.midi, e.duration);
+        gain.gain.value = 0.8 * (e.volume === undefined ? 1 : e.volume);
+        src.connect(gain);
+        outNode = gain;
+      } else {
+        // legacy: triangle + sawtooth blend
+        src = ctx.createOscillator();
+        src.type = 'triangle';
+        src.frequency.value = noteToFrequency(e.midi);
+        gain.gain.setValueAtTime(0, t0);
+        gain.gain.linearRampToValueAtTime(0.8 * (e.volume || 1), t0 + 0.01);
+        gain.gain.linearRampToValueAtTime(0, t0 + e.duration);
+        src.connect(gain);
+        outNode = gain;
+      }
+      if (e.pan && ctx.createStereoPanner) {
+        const pan = ctx.createStereoPanner();
+        pan.pan.value = Math.max(-1, Math.min(1, e.pan));
+        outNode.connect(pan);
+        pan.connect(this.masterGain);
+      } else {
+        outNode.connect(this.masterGain);
+      }
+      src.start(t0);
+      if (!e.wave) src.stop(t0 + e.duration);
+      this.sources.push(src);
+      src.onended = () => {
+        const i = this.sources.indexOf(src);
+        if (i >= 0) this.sources.splice(i, 1);
+      };
+    }
+  }
+
+  // Audition a single note (piano roll / channel click)
+  preview(wave, midi, volume = 1) {
+    const ctx = this.ensureContext();
+    const gain = ctx.createGain();
+    gain.gain.value = 0.8 * volume;
+    const src = ctx.createBufferSource();
+    src.buffer = this.voiceBuffer(wave || 'triangle', midi || 60, 0.25);
+    src.connect(gain);
+    gain.connect(this.masterGain);
+    src.start();
+  }
+
+  // Current song position in seconds / 16th steps (null when stopped)
+  position() {
+    if (!this.playing || !this.ctx || !this.seq) return null;
+    let t = Math.max(0, this.ctx.currentTime - this.startTime);
+    if (!this.looping && t > this.seq.duration) return null;
+    if (this.seq.duration > 0) t = t % this.seq.duration;
+    return { time: t, step: Math.floor(t / this.seq.stepDuration), stepsPerPass: Math.round(this.seq.duration / this.seq.stepDuration) };
+  }
+
+  stop(silent) {
+    this.playing = false;
+    if (this.loopTimer) { clearInterval(this.loopTimer); this.loopTimer = null; }
+    for (const s of this.sources.splice(0)) {
+      try { s.onended = null; s.stop(); } catch (e) { /* already stopped */ }
+    }
+    if (!silent && this.ctx && this.masterGain) {
+      this.masterGain.gain.cancelScheduledValues(this.ctx.currentTime);
     }
   }
 }

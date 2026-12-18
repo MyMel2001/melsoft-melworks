@@ -314,3 +314,73 @@ body {
   align-items: center;
   gap: 6px;
 }
+
+/* ---- Premiere-style editing workspace ---- */
+html, body { height: 100%; }
+body { display: flex; flex-direction: column; background: #1b1b1b; user-select: none; }
+.mf-header { padding: 6px 14px; background: #121212; border-bottom: 1px solid #000; }
+.mf-brand { color: #9999ff; }
+.mf-tabs { background: #232323; border-bottom: 1px solid #000; }
+.mf-tab { background: #1b1b1b; border-color: #000; }
+.mf-tab.mf-active { color: #cfcfff; border-bottom: 2px solid #9999ff; }
+.ed-primary { background: #3a3aa8; color: #fff; }
+.mf-workspace:not(.ed-workspace) { align-items: flex-start; overflow: auto; padding: 12px; background: #151515; }
+.ed-workspace { flex-direction: column; align-items: stretch; justify-content: flex-start; background: #1b1b1b; min-height: 0; }
+.ed-top { flex: 1 1 55%; display: grid; grid-template-columns: 230px 1fr 1fr 230px; gap: 2px; min-height: 0; padding: 2px; }
+.ed-panel { background: #262626; display: flex; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid #111; }
+.ed-panel-title { padding: 4px 10px; font-size: 11px; font-weight: 700; background: #2f2f2f; color: #ddd; border-bottom: 1px solid #111; }
+.ed-dim { color: #888; font-weight: 400; margin-left: 6px; font-size: 10px; }
+.ed-tabs { display: flex; background: #2f2f2f; border-bottom: 1px solid #111; }
+.ed-tab { padding: 5px 12px; background: none; border: none; color: #999; cursor: pointer; font-size: 11px; border-bottom: 2px solid transparent; }
+.ed-tab.ed-on { color: #fff; border-bottom-color: #9999ff; }
+.ed-bin, .ed-effects, .ed-inspector { flex: 1; overflow-y: auto; padding: 4px; font-size: 11px; color: #ccc; }
+.ed-empty { color: #777; padding: 16px 10px; text-align: center; line-height: 1.6; font-size: 11px; }
+.ed-media { display: flex; gap: 8px; padding: 4px; border: 1px solid transparent; cursor: grab; align-items: center; }
+.ed-media:hover { background: #333; }
+.ed-media.ed-on { background: #2c3f6e; border-color: #4466aa; }
+.ed-thumb { width: 64px; height: 36px; background: #111; display: flex; align-items: center; justify-content: center; flex: none; color: #667; overflow: hidden; }
+.ed-thumb img { max-width: 100%; max-height: 100%; }
+.ed-media-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
+.ed-fx-group { font-weight: 700; padding: 6px 4px 2px; color: #9999ff; }
+.ed-fx { padding: 3px 14px; cursor: pointer; }
+.ed-fx:hover { background: #3a3a3a; }
+.ed-screen { flex: 1; background: #000; display: flex; align-items: center; justify-content: center; min-height: 0; position: relative; overflow: hidden; }
+.ed-screen video, .ed-screen img { max-width: 100%; max-height: 100%; position: absolute; inset: 0; margin: auto; }
+.ed-scrub { width: 100%; margin: 0; height: 10px; accent-color: #9999ff; }
+.ed-transport { display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: #2a2a2a; flex-wrap: wrap; }
+.ed-tc { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; color: #6fd0ff; min-width: 88px; }
+.ed-icon { padding: 3px 9px; background: #3a3a3a; color: #ddd; border: 1px solid #111; border-radius: 3px; cursor: pointer; font-size: 11px; }
+.ed-icon:hover { background: #4a4a4a; }
+.ed-icon.ed-on { background: #4a4aa8; color: #fff; }
+.ed-prop { display: flex; justify-content: space-between; align-items: center; padding: 3px 6px; }
+.ed-prop input[type=number] { width: 70px; background: #1a1a1a; color: #ddd; border: 1px solid #111; padding: 2px 4px; }
+.ed-insp-name { font-weight: 700; padding: 4px 6px 8px; color: #fff; border-bottom: 1px solid #111; margin-bottom: 4px; }
+.ed-insp-actions { padding: 8px 6px; }
+.ed-timeline { flex: 1 1 45%; display: flex; flex-direction: column; background: #1f1f1f; min-height: 150px; border-top: 1px solid #000; }
+.ed-tl-bar { display: flex; align-items: center; gap: 4px; padding: 4px 8px; background: #2a2a2a; border-bottom: 1px solid #111; font-size: 11px; }
+.ed-spacer { flex: 1; }
+.ed-tl-body { flex: 1; display: flex; min-height: 0; overflow: hidden; }
+.ed-tl-heads { width: 84px; flex: none; background: #262626; border-right: 1px solid #111; }
+.ed-head-spacer { height: 24px; border-bottom: 1px solid #111; }
+.ed-head { padding: 4px 8px; border-bottom: 1px solid #111; font-size: 11px; color: #ddd; display: flex; flex-direction: column; box-sizing: border-box; }
+.ed-tl-scroll { flex: 1; overflow: auto; position: relative; }
+.ed-tl-inner { position: relative; min-width: 100%; }
+.ed-ruler { display: block; cursor: pointer; border-bottom: 1px solid #111; }
+.ed-lane { position: relative; border-bottom: 1px solid #111; background: #1a1a1a; box-sizing: border-box; }
+.ed-lane-audio { background: #1a201a; }
+.ed-clip { position: absolute; top: 3px; bottom: 3px; border-radius: 3px; overflow: hidden; cursor: grab; box-sizing: border-box; border: 1px solid rgba(0,0,0,.6); font-size: 10px; color: #fff; display: flex; align-items: center; }
+.ed-clip-video { background: linear-gradient(#5a6fd0, #44559f); }
+.ed-clip-audio { background: linear-gradient(#3fa56a, #2f7d51); }
+.ed-clip.ed-sel { outline: 2px solid #ffd54a; z-index: 2; }
+.ed-clip.ed-off { opacity: .35; }
+.ed-clip-label { padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.ed-clip-label i { opacity: .7; margin-left: 4px; }
+.ed-trim { position: absolute; top: 0; bottom: 0; width: 6px; cursor: ew-resize; background: rgba(255,255,255,.18); }
+.ed-trim-l { left: 0; } .ed-trim-r { right: 0; }
+.ed-playhead { position: absolute; top: 0; bottom: 0; width: 1px; background: #ff4b4b; pointer-events: none; z-index: 5; box-shadow: 0 0 0 .5px #ff4b4b; }
+.ed-playhead::before { content: ''; position: absolute; top: 0; left: -5px; border: 5px solid transparent; border-top: 8px solid #ff4b4b; }
+@media (max-width: 1100px) { .ed-top { grid-template-columns: 180px 1fr 1fr 180px; } }
+
+.mf-header .mf-btn { background: #3a3a3a; color: #ddd; border: 1px solid #111; }
+.mf-header .mf-btn:hover { background: #4a4a4a; }
+.mf-header .mf-btn.ed-primary { background: #3a3aa8; color: #fff; }

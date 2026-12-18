@@ -69,6 +69,98 @@ class MelLiteFilterEngine {
     return imageData;
   }
 
+  // Colour temperature (-100 cool .. +100 warm) and tint (-100 green .. +100 magenta) as channel gains.
+  static applyTemperatureTint(imageData, temperature = 0, tint = 0) {
+    const t = Math.max(-100, Math.min(100, Number(temperature) || 0)) / 100;
+    const n = Math.max(-100, Math.min(100, Number(tint) || 0)) / 100;
+    if (t === 0 && n === 0) return imageData;
+    const gr = 1 + 0.3 * t, gb = 1 - 0.3 * t, gg = 1 - 0.15 * n;
+    const data = imageData.data;
+    for (let i = 0; i < data.length; i += 4) {
+      data[i] = Math.max(0, Math.min(255, data[i] * gr));
+      data[i + 1] = Math.max(0, Math.min(255, data[i + 1] * gg));
+      data[i + 2] = Math.max(0, Math.min(255, data[i + 2] * gb));
+    }
+    return imageData;
+  }
+
+  // Highlights (-100 recover .. +100 boost) and shadows (-100 deepen .. +100 lift), weighted by luminance.
+  static applyHighlightsShadows(imageData, highlights = 0, shadows = 0) {
+    const hi = Math.max(-100, Math.min(100, Number(highlights) || 0)) / 100;
+    const sh = Math.max(-100, Math.min(100, Number(shadows) || 0)) / 100;
+    if (hi === 0 && sh === 0) return imageData;
+    const data = imageData.data;
+    for (let i = 0; i < data.length; i += 4) {
+      const l = (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255;
+      const delta = (sh * Math.pow(1 - l, 2) + hi * Math.pow(l, 2)) * 90;
+      data[i] = Math.max(0, Math.min(255, data[i] + delta));
+      data[i + 1] = Math.max(0, Math.min(255, data[i + 1] + delta));
+      data[i + 2] = Math.max(0, Math.min(255, data[i + 2] + delta));
+    }
+    return imageData;
+  }
+
+  // Vibrance: saturation boost that favours muted colours and protects already-saturated ones.
+  static applyVibrance(imageData, vibrance = 0) {
+    const v = Math.max(-100, Math.min(100, Number(vibrance) || 0)) / 100;
+    if (v === 0) return imageData;
+    const data = imageData.data;
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      const sat = mx === 0 ? 0 : (mx - mn) / mx;
+      const factor = 1 + v * (1 - sat);
+      const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+      data[i] = Math.max(0, Math.min(255, gray + (r - gray) * factor));
+      data[i + 1] = Math.max(0, Math.min(255, gray + (g - gray) * factor));
+      data[i + 2] = Math.max(0, Math.min(255, gray + (b - gray) * factor));
+    }
+    return imageData;
+  }
+
+  // Unsharp mask: out = src + amount * (src - blur(src, radius)). Returns a new image.
+  static applyUnsharp(imageData, amount = 0, radius = 1) {
+    const a = Math.max(0, Number(amount) || 0);
+    if (a === 0) return imageData;
+    const blurred = MelLiteFilterEngine.applyBlur(imageData, Math.max(1, Math.round(radius)));
+    const src = imageData.data, bl = blurred.data;
+    const out = new Uint8ClampedArray(src.length);
+    for (let i = 0; i < src.length; i += 4) {
+      out[i] = src[i] + a * (src[i] - bl[i]);
+      out[i + 1] = src[i + 1] + a * (src[i + 1] - bl[i + 1]);
+      out[i + 2] = src[i + 2] + a * (src[i + 2] - bl[i + 2]);
+      out[i + 3] = src[i + 3];
+    }
+    return { width: imageData.width, height: imageData.height, data: out };
+  }
+
+  // Per-channel and luminance histograms (256 bins each) for the histogram panel.
+  static histogram(imageData) {
+    const r = new Array(256).fill(0), g = new Array(256).fill(0), b = new Array(256).fill(0), l = new Array(256).fill(0);
+    const d = imageData.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] === 0) continue;
+      r[d[i]]++; g[d[i + 1]]++; b[d[i + 2]]++;
+      l[Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2])]++;
+    }
+    return { r, g, b, l };
+  }
+
+  // Auto tone: exposure to mid-grey average, contrast from the luminance spread.
+  static autoTone(imageData) {
+    const h = MelLiteFilterEngine.histogram(imageData).l;
+    let n = 0, sum = 0;
+    for (let i = 0; i < 256; i++) { n += h[i]; sum += h[i] * i; }
+    if (!n) return { exposure: 0, contrast: 0 };
+    const mean = Math.max(1, sum / n);
+    let varSum = 0;
+    for (let i = 0; i < 256; i++) varSum += h[i] * (i - mean) * (i - mean);
+    const sd = Math.sqrt(varSum / n);
+    const exposure = Math.max(-2, Math.min(2, Math.log2(118 / mean)));
+    const contrast = Math.max(-40, Math.min(40, Math.round((60 - sd) * 0.8)));
+    return { exposure: Math.round(exposure * 10) / 10, contrast };
+  }
+
   // Full development pipeline: exposure -> contrast -> brightness -> saturation -> white balance -> curves.
   // Works on a copy so callers can preview without mutating the committed source image.
   static apply(imageData, adjustments = {}) {
@@ -78,9 +170,12 @@ class MelLiteFilterEngine {
     const data = new Uint8ClampedArray(src.length);
     data.set(src);
     let out = { width, height, data };
+    if (adjustments.temperature || adjustments.tint) out = MelLiteFilterEngine.applyTemperatureTint(out, adjustments.temperature, adjustments.tint);
     out = MelLiteFilterEngine.applyExposure(out, adjustments.exposure || 0);
     out = MelLiteFilterEngine.applyContrast(out, adjustments.contrast || 0);
     out = MelLiteFilterEngine.applyBrightness(out, adjustments.brightness || 0);
+    if (adjustments.highlights || adjustments.shadows) out = MelLiteFilterEngine.applyHighlightsShadows(out, adjustments.highlights, adjustments.shadows);
+    if (adjustments.vibrance) out = MelLiteFilterEngine.applyVibrance(out, adjustments.vibrance);
     out = MelLiteFilterEngine.applySaturation(out, adjustments.saturation === undefined ? 1 : adjustments.saturation);
     out = MelLiteFilterEngine.applyWhiteBalance(out, adjustments.whiteBalance || { r: 1, g: 1, b: 1 });
     if (adjustments.curves) {
@@ -103,8 +198,12 @@ class MelLiteFilterEngine {
     if (adjustments.rotate) {
       out = MelLiteFilterEngine.applyRotate(out, adjustments.rotate);
     }
-    if (adjustments.sharpen !== undefined) {
-      out = MelLiteFilterEngine.applySharpen(out, adjustments.sharpen);
+    if (adjustments.redEye) out = MelLiteFilterEngine.applyRedEye(out);
+    if (adjustments.vignette) out = MelLiteFilterEngine.applyVignette(out, adjustments.vignette);
+    if (adjustments.grain) out = MelLiteFilterEngine.applyGrain(out, adjustments.grain);
+    if (adjustments.sharpen) {
+      // real sharpening: unsharp mask (applySharpen remains the legacy gain helper)
+      out = MelLiteFilterEngine.applyUnsharp(out, adjustments.sharpen, adjustments.sharpenRadius || 1);
     }
     if (adjustments.blur) {
       out = MelLiteFilterEngine.applyBlur(out, adjustments.blur);

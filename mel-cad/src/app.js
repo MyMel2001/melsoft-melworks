@@ -1546,6 +1546,151 @@ function logCmd(msg) {
   hist.scrollTop = hist.scrollHeight;
 }
 
+// ---- Extra drafting commands (EXPLODE, ARRAY, POLYGON, ELLIPSE, DIST, AREA, HATCH) ----
+function cadLayerColor() {
+  const l = layers.find((x) => x.name === currentLayer);
+  return l ? l.hexColor : '#ffffff';
+}
+
+function cadNewLine(x1, y1, x2, y2) {
+  return { type: 'LINE', layer: currentLayer, hexColor: cadLayerColor(), x1, y1, x2, y2 };
+}
+
+function cadParsePoint(token, fallback) {
+  if (token && /^[-+]?[0-9]*\.?[0-9]+,[-+]?[0-9]*\.?[0-9]+$/.test(token)) {
+    const [x, y] = token.split(',').map(Number);
+    return { x, y };
+  }
+  return fallback;
+}
+
+// Polygon outline (array of points) for closed-ish entities; null when the entity has no area
+function cadEntityPolygon(ent) {
+  if (!ent) return null;
+  if (ent.type === 'CIRCLE') {
+    const pts = [];
+    for (let i = 0; i < 64; i++) pts.push({ x: ent.cx + ent.r * Math.cos(i * Math.PI / 32), y: ent.cy + ent.r * Math.sin(i * Math.PI / 32) });
+    return pts;
+  }
+  if (ent.type === 'LWPOLYLINE' && ent.vertices && ent.closed && ent.vertices.length >= 3) return ent.vertices.map((v) => ({ x: v.x, y: v.y }));
+  return null;
+}
+
+function cadPolyArea(pts) {
+  let a = 0;
+  for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; a += p.x * q.y - q.x * p.y; }
+  return Math.abs(a) / 2;
+}
+
+function cadEntityLength(ent) {
+  if (ent.type === 'LINE') return Math.hypot(ent.x2 - ent.x1, ent.y2 - ent.y1);
+  if (ent.type === 'CIRCLE') return 2 * Math.PI * ent.r;
+  if (ent.type === 'ARC') { let sw = ent.endAngle - ent.startAngle; if (sw <= 0) sw += 360; return ent.r * sw * Math.PI / 180; }
+  if (ent.type === 'LWPOLYLINE' && ent.vertices) {
+    let len = 0;
+    for (let i = 0; i + 1 < ent.vertices.length; i++) len += Math.hypot(ent.vertices[i + 1].x - ent.vertices[i].x, ent.vertices[i + 1].y - ent.vertices[i].y);
+    if (ent.closed && ent.vertices.length > 2) { const a = ent.vertices[ent.vertices.length - 1], b = ent.vertices[0]; len += Math.hypot(b.x - a.x, b.y - a.y); }
+    return len;
+  }
+  return 0;
+}
+
+function cadExplode() {
+  const ent = selectedEntity;
+  if (!ent) { logCmd('EXPLODE: select a polyline first.'); return; }
+  if (ent.type !== 'LWPOLYLINE' || !ent.vertices) { logCmd('EXPLODE: only polylines/rectangles can be exploded.'); return; }
+  const v = ent.vertices, lines = [];
+  for (let i = 0; i + 1 < v.length; i++) lines.push(Object.assign(cadNewLine(v[i].x, v[i].y, v[i + 1].x, v[i + 1].y), { layer: ent.layer, hexColor: ent.hexColor }));
+  if (ent.closed && v.length > 2) lines.push(Object.assign(cadNewLine(v[v.length - 1].x, v[v.length - 1].y, v[0].x, v[0].y), { layer: ent.layer, hexColor: ent.hexColor }));
+  entities.splice(entities.indexOf(ent), 1, ...lines);
+  selectedEntity = null;
+  pushCadHistory('Explode');
+  logCmd('EXPLODE: polyline exploded into ' + lines.length + ' lines.');
+  updatePropertiesPanel(); draw();
+}
+
+function cadArray(args) {
+  if (!selectedEntity) { logCmd('ARRAY: select an entity first. Usage: ARRAY rows cols rowSpacing colSpacing'); return; }
+  const rows = Math.max(1, parseInt(args[0], 10) || 1), cols = Math.max(1, parseInt(args[1], 10) || 1);
+  const dy = parseFloat(args[2]), dx = parseFloat(args[3]);
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) { logCmd('ARRAY: usage ARRAY rows cols rowSpacing colSpacing'); return; }
+  const src = selectedEntity;
+  let made = 0;
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    if (!r && !c) continue;
+    const clone = JSON.parse(JSON.stringify(src));
+    translateEntity(clone, c * dx, r * dy);
+    entities.push(clone);
+    made++;
+  }
+  pushCadHistory('Array');
+  logCmd('ARRAY: created ' + made + ' copies (' + rows + ' x ' + cols + ').');
+  draw();
+}
+
+function cadPolygon(args) {
+  const n = parseInt(args[0], 10), r = parseFloat(args[1]);
+  if (!(n >= 3 && n <= 200) || !(r > 0)) { logCmd('POLYGON: usage POLYGON sides radius [cx,cy]'); return; }
+  const c = cadParsePoint(args[2], { x: 0, y: 0 });
+  const vertices = [];
+  for (let i = 0; i < n; i++) vertices.push({ x: c.x + r * Math.cos(2 * Math.PI * i / n + Math.PI / 2), y: c.y + r * Math.sin(2 * Math.PI * i / n + Math.PI / 2) });
+  entities.push({ type: 'LWPOLYLINE', layer: currentLayer, hexColor: cadLayerColor(), closed: true, vertices });
+  pushCadHistory('Polygon');
+  logCmd('POLYGON: ' + n + '-sided polygon created.');
+  draw();
+}
+
+function cadEllipse(args) {
+  const rx = parseFloat(args[0]), ry = parseFloat(args[1]);
+  if (!(rx > 0) || !(ry > 0)) { logCmd('ELLIPSE: usage ELLIPSE radiusX radiusY [cx,cy]'); return; }
+  const c = cadParsePoint(args[2], { x: 0, y: 0 });
+  const vertices = [];
+  for (let i = 0; i < 72; i++) vertices.push({ x: c.x + rx * Math.cos(i * Math.PI / 36), y: c.y + ry * Math.sin(i * Math.PI / 36) });
+  entities.push({ type: 'LWPOLYLINE', layer: currentLayer, hexColor: cadLayerColor(), closed: true, vertices });
+  pushCadHistory('Ellipse');
+  logCmd('ELLIPSE created (72-segment polyline).');
+  draw();
+}
+
+function cadMeasure(what) {
+  const ent = selectedEntity;
+  if (!ent) { logCmd(what + ': select an entity first.'); return; }
+  if (what === 'AREA') {
+    const poly = cadEntityPolygon(ent);
+    if (ent.type === 'CIRCLE') logCmd('AREA = ' + (Math.PI * ent.r * ent.r).toFixed(4) + '  Circumference = ' + cadEntityLength(ent).toFixed(4));
+    else if (poly) logCmd('AREA = ' + cadPolyArea(poly).toFixed(4) + '  Perimeter = ' + cadEntityLength(ent).toFixed(4));
+    else logCmd('AREA: the selected entity does not enclose an area (use a closed polyline, rectangle or circle).');
+  } else logCmd('DIST: length = ' + cadEntityLength(ent).toFixed(4) + (ent.type === 'LINE' ? '  Angle = ' + CadEngine.angleDeg(ent.x1, ent.y1, ent.x2, ent.y2).toFixed(2) + ' deg' : ''));
+}
+
+// Hatch the selected closed shape with 45 degree lines (ANSI31 style)
+function cadHatch(args) {
+  const poly = cadEntityPolygon(selectedEntity);
+  if (!poly) { logCmd('HATCH: select a closed polyline, rectangle or circle first. Usage: HATCH [spacing]'); return; }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  poly.forEach((p) => { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); });
+  const spacing = parseFloat(args[0]) > 0 ? parseFloat(args[0]) : Math.max(1, Math.max(maxX - minX, maxY - minY) / 20);
+  const lines = [];
+  // lines of the form y = x + c ; sweep c across the bounding box
+  for (let c = minY - maxX; c <= maxY - minX; c += spacing * Math.SQRT2) {
+    const hits = [];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length];
+      const da = (a.y - a.x) - c, db = (b.y - b.x) - c;
+      if ((da < 0 && db >= 0) || (da >= 0 && db < 0)) {
+        const t = da / (da - db);
+        hits.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+      }
+    }
+    hits.sort((p, q) => p.x - q.x);
+    for (let k = 0; k + 1 < hits.length; k += 2) lines.push(Object.assign(cadNewLine(hits[k].x, hits[k].y, hits[k + 1].x, hits[k + 1].y), { layer: selectedEntity.layer || currentLayer, hexColor: '#888888' }));
+  }
+  lines.forEach((l) => entities.push(l));
+  pushCadHistory('Hatch');
+  logCmd('HATCH: ' + lines.length + ' hatch lines added.');
+  draw();
+}
+
 function executeCommand(rawCmd) {
   logCmd(`&gt; ${rawCmd}`);
   const parts = rawCmd.trim().split(/\s+/);
@@ -1614,6 +1759,35 @@ function executeCommand(rawCmd) {
     case 'TEXT':
       setTool('text');
       break;
+    case 'X':
+    case 'EXPLODE':
+      cadExplode();
+      break;
+    case 'AR':
+    case 'ARRAY':
+      cadArray(parts.slice(1));
+      break;
+    case 'POL':
+    case 'POLYGON':
+      cadPolygon(parts.slice(1));
+      break;
+    case 'EL':
+    case 'ELLIPSE':
+      cadEllipse(parts.slice(1));
+      break;
+    case 'DI':
+    case 'DIST':
+    case 'LIST':
+      cadMeasure('DIST');
+      break;
+    case 'AA':
+    case 'AREA':
+      cadMeasure('AREA');
+      break;
+    case 'H':
+    case 'HATCH':
+      cadHatch(parts.slice(1));
+      break;
     case 'DIM':
     case 'DLI':
     case 'DIMLINEAR':
@@ -1669,7 +1843,7 @@ function executeCommand(rawCmd) {
       document.getElementById('cmd-history').innerHTML = 'MelCAD Pro Drafting Engine 2026.1';
       break;
     case 'HELP':
-      logCmd('Supported AutoCAD commands: LINE (L), CIRCLE (C), ARC (A), RECT (REC), PLINE (PL), MOVE (M), COPY (CO), ROTATE (RO), MIRROR (MI), SCALE (SC), OFFSET (O), TRIM (TR), ERASE (E), UNDO (U), REDO, ZOOM (Z, Z E), PAN (P), PLAN, INSERT (I), LAYER (LA), OPEN, SAVE, EXPORT, CLEAR');
+      logCmd('Supported AutoCAD commands: LINE (L), CIRCLE (C), ARC (A), RECT (REC), PLINE (PL), MOVE (M), COPY (CO), ROTATE (RO), MIRROR (MI), SCALE (SC), OFFSET (O), TRIM (TR), EXPLODE (X), ARRAY (AR), POLYGON (POL), ELLIPSE (EL), DIST (DI), AREA (AA), HATCH (H), ERASE (E), UNDO (U), REDO, ZOOM (Z, Z E), PAN (P), PLAN, INSERT (I), LAYER (LA), OPEN, SAVE, EXPORT, CLEAR');
       break;
     default:
       logCmd(`Unknown command "${rawCmd}". Type 'HELP' for available commands.`);
@@ -1917,7 +2091,7 @@ function exportDxf() {
 }
 
 function exportSvgFile() {
-  const svgContent = CadEngine.exportSvg(entities, width, height);
+  const svgContent = CadEngine.exportSvg(entities, width, height, { layers });
   const blob = new Blob([svgContent], { type: 'image/svg+xml' });
   downloadBlob(blob, 'MelCAD-Export.svg');
   logCmd(`Drawing exported to SVG (${entities.length} entities).`);

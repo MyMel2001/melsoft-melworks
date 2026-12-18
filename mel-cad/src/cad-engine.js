@@ -180,10 +180,14 @@ class CadEngine {
           maxY = Math.max(maxY, v.y);
         }
       } else if (ent.type === 'TEXT') {
+        // Estimate the text extent from its longest line (monospace-ish advance of 0.6em)
+        const h = ent.height || 10;
+        const rows = String(ent.text == null ? '' : ent.text).split(/\r?\n/);
+        const w = Math.max(1, ...rows.map(r => r.length)) * h * 0.6;
         minX = Math.min(minX, ent.x);
-        minY = Math.min(minY, ent.y);
-        maxX = Math.max(maxX, ent.x + 50);
-        maxY = Math.max(maxY, ent.y + (ent.height || 10));
+        minY = Math.min(minY, ent.y - (rows.length - 1) * h * 1.2);
+        maxX = Math.max(maxX, ent.x + w);
+        maxY = Math.max(maxY, ent.y + h);
       } else if (ent.type === 'POINT') {
         minX = Math.min(minX, ent.x);
         minY = Math.min(minY, ent.y);
@@ -208,36 +212,91 @@ class CadEngine {
     };
   }
 
-  static exportSvg(entities, width = 800, height = 600) {
-    const bbox = CadEngine.boundingBox(entities);
+  static escapeXml(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+  }
+
+  // Counter-clockwise sweep from startAngle to endAngle in degrees, in (0, 360].
+  static arcSweep(startAngle, endAngle) {
+    let sweep = (endAngle - startAngle) % 360;
+    if (sweep <= 0) sweep += 360;
+    return sweep;
+  }
+
+  // options.layers: [{ name, color, hexColor, visible }] used for BYLAYER colours and visibility.
+  static exportSvg(entities, width = 800, height = 600, options = {}) {
+    const layerTable = new Map();
+    for (const l of (options.layers || [])) layerTable.set(l.name, l);
+    const aciMap = (typeof ACI_TO_HEX !== 'undefined') ? ACI_TO_HEX
+      : (typeof require === 'function' ? require('./dxf').ACI_TO_HEX : {});
+    const resolveColor = (ent) => {
+      if (ent.hexColor) return ent.hexColor;
+      if (ent.color && aciMap[ent.color]) return aciMap[ent.color];
+      const layer = layerTable.get(ent.layer);
+      if (layer) {
+        if (layer.hexColor) return layer.hexColor;
+        if (layer.color && aciMap[layer.color]) return aciMap[layer.color];
+      }
+      return '#38BDF8';
+    };
+
+    const visible = (entities || []).filter((ent) => {
+      const layer = layerTable.get(ent.layer);
+      return !(layer && layer.visible === false);
+    });
+
+    const bbox = CadEngine.boundingBox(visible);
     const pad = Math.max(bbox.width, bbox.height) * 0.1;
     const viewBox = `${bbox.minX - pad} ${-(bbox.maxY + pad)} ${bbox.width + pad * 2} ${bbox.height + pad * 2}`;
+    const ve = ' vector-effect="non-scaling-stroke"';
 
     let svg = `<?xml version="1.0" encoding="UTF-8"?>\n`;
     svg += `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" width="${width}" height="${height}" style="background:#1e1e1e;">\n`;
     svg += `  <g transform="scale(1, -1)">\n`; // Invert Y to match CAD coordinates
 
-    for (const ent of entities) {
-      const color = ent.hexColor || '#38BDF8';
+    const text = (x, y, size, color, str) => {
+      const lines = String(str == null ? '' : str).split(/\r?\n/);
+      let out = `    <text transform="translate(${x} ${y}) scale(1 -1)" x="0" y="0" font-size="${size}" fill="${color}" font-family="monospace">`;
+      lines.forEach((ln, i) => {
+        out += `<tspan x="0" dy="${i === 0 ? 0 : size * 1.2}">${CadEngine.escapeXml(ln)}</tspan>`;
+      });
+      return out + `</text>\n`;
+    };
+
+    for (const ent of visible) {
+      const color = resolveColor(ent);
       if (ent.type === 'LINE') {
-        svg += `    <line x1="${ent.x1}" y1="${ent.y1}" x2="${ent.x2}" y2="${ent.y2}" stroke="${color}" stroke-width="1.5"/>\n`;
+        svg += `    <line x1="${ent.x1}" y1="${ent.y1}" x2="${ent.x2}" y2="${ent.y2}" stroke="${color}" stroke-width="1.5"${ve}/>\n`;
       } else if (ent.type === 'CIRCLE') {
-        svg += `    <circle cx="${ent.cx}" cy="${ent.cy}" r="${ent.radius}" stroke="${color}" stroke-width="1.5" fill="none"/>\n`;
+        svg += `    <circle cx="${ent.cx}" cy="${ent.cy}" r="${ent.radius}" stroke="${color}" stroke-width="1.5" fill="none"${ve}/>\n`;
       } else if (ent.type === 'ARC') {
-        // SVG path arc
+        const sweep = CadEngine.arcSweep(ent.startAngle, ent.endAngle);
         const startRad = (ent.startAngle * Math.PI) / 180;
-        const endRad = (ent.endAngle * Math.PI) / 180;
+        const endRad = ((ent.startAngle + sweep) * Math.PI) / 180;
         const sx = ent.cx + ent.radius * Math.cos(startRad);
         const sy = ent.cy + ent.radius * Math.sin(startRad);
         const ex = ent.cx + ent.radius * Math.cos(endRad);
         const ey = ent.cy + ent.radius * Math.sin(endRad);
-        const largeArc = Math.abs(ent.endAngle - ent.startAngle) > 180 ? 1 : 0;
-        svg += `    <path d="M ${sx} ${sy} A ${ent.radius} ${ent.radius} 0 ${largeArc} 1 ${ex} ${ey}" stroke="${color}" stroke-width="1.5" fill="none"/>\n`;
+        if (sweep >= 360) {
+          svg += `    <circle cx="${ent.cx}" cy="${ent.cy}" r="${ent.radius}" stroke="${color}" stroke-width="1.5" fill="none"${ve}/>\n`;
+        } else {
+          const largeArc = sweep > 180 ? 1 : 0;
+          svg += `    <path d="M ${sx} ${sy} A ${ent.radius} ${ent.radius} 0 ${largeArc} 1 ${ex} ${ey}" stroke="${color}" stroke-width="1.5" fill="none"${ve}/>\n`;
+        }
       } else if (ent.type === 'LWPOLYLINE' && ent.vertices) {
         const pts = ent.vertices.map(v => `${v.x},${v.y}`).join(' ');
-        svg += `    <polyline points="${pts}" stroke="${color}" stroke-width="1.5" fill="none"/>\n`;
+        const tag = ent.closed ? 'polygon' : 'polyline';
+        svg += `    <${tag} points="${pts}" stroke="${color}" stroke-width="1.5" fill="none"${ve}/>\n`;
       } else if (ent.type === 'TEXT') {
-        svg += `    <text x="${ent.x}" y="${ent.y}" font-size="${ent.height || 10}" fill="${color}" transform="scale(1, -1)">${ent.text}</text>\n`;
+        svg += text(ent.x, ent.y, ent.height || 10, color, ent.text);
+      } else if (ent.type === 'DIMENSION') {
+        svg += `    <line x1="${ent.x1}" y1="${ent.y1}" x2="${ent.x2}" y2="${ent.y2}" stroke="${color}" stroke-width="1"${ve}/>\n`;
+        const label = ent.text || CadEngine.distance(ent.x1, ent.y1, ent.x2, ent.y2).toFixed(2);
+        svg += text((ent.x1 + ent.x2) / 2, (ent.y1 + ent.y2) / 2, 8, color, label);
+      } else if (ent.type === 'POINT') {
+        svg += `    <circle cx="${ent.x}" cy="${ent.y}" r="1.5" fill="${color}"/>\n`;
       }
     }
 

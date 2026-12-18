@@ -5,6 +5,29 @@ const { MelFilmComp } = require('./comp');
 const { MelFilmProject } = require('./project');
 const { MelFilmTimeline } = require('./timeline');
 const { getTransition, XFADE_TRANSITIONS } = require('./transitions');
+const os = require('os');
+const path = require('path');
+
+// Electron >= 32 removed File.path; webUtils.getPathForFile is the replacement.
+function getFilePath(file) {
+  try {
+    const { webUtils } = require('electron');
+    if (webUtils && typeof webUtils.getPathForFile === 'function') {
+      const p = webUtils.getPathForFile(file);
+      if (p) return p;
+    }
+  } catch (e) { /* not running under Electron */ }
+  return (file && file.path) || '';
+}
+
+function tmpPath(name) {
+  return path.join(os.tmpdir(), name);
+}
+
+function getMfTransition() {
+  const el = document.getElementById('mf-transition');
+  return (el && el.value) || 'none';
+}
 
 let currentVideo = null; // { name, path, url }
 let currentComp = null;
@@ -12,37 +35,8 @@ let mfTweenLayerId = null;
 let mfTweenFrame = 0;
 
 function updateStatus() {
-  document.getElementById('mf-status').textContent = currentVideo ? 'MelFilm | ' + currentVideo.name : 'MelFilm | No video open';
-}
-
-function triggerOpen() {
-  document.getElementById('mf-file-input').click();
-}
-
-function handleVideoFile(event) {
-  const file = event.target.files[0];
-  if (!file) return;
-  currentVideo = { name: file.name, path: file.path || '', url: URL.createObjectURL(file) };
-  const video = document.getElementById('mf-video');
-  video.src = currentVideo.url;
-  updateStatus();
-}
-
-async function exportVideo() {
-  if (!currentVideo) {
-    alert('Open a video first.');
-    return;
-  }
-  const resolution = document.getElementById('mf-resolution').value;
-  const format = document.getElementById('mf-format').value;
-  const fps = parseInt(document.getElementById('mf-fps').value) || 30;
-  const outputPath = '/tmp/mel-film-render-' + Date.now() + '.' + format;
-  try {
-    const res = await MelFfmpeg.exportVideo({ inputPath: currentVideo.path, outputPath, resolution, format, fps });
-    alert('Render complete: ' + outputPath + ' (' + res.code + ')');
-  } catch (err) {
-    alert('Render failed: ' + err.message);
-  }
+  const el = document.getElementById('mf-status');
+  if (el) el.textContent = currentVideo ? 'MelFilm | ' + currentVideo.name : 'MelFilm | No video open';
 }
 
 function getMfTimeline() {
@@ -77,7 +71,7 @@ async function exportMfTimeline() {
   const comp = getMfComp();
   const timeline = getMfTimeline();
   const format = document.getElementById('mf-format').value;
-  const outputPath = '/tmp/mel-film-timeline-' + Date.now() + '.' + format;
+  const outputPath = tmpPath('mel-film-timeline-' + Date.now() + '.' + format);
   try {
     const res = await MelFfmpeg.renderTimeline({
       timeline,
@@ -95,16 +89,6 @@ async function exportMfTimeline() {
   }
 }
 
-
-async function capturePoster() {
-  if (!currentVideo) {
-    alert('Open a video first.');
-    return;
-  }
-  const outputPath = '/tmp/mel-film-poster-' + Date.now() + '.png';
-  await MelFfmpeg.capturePoster({ inputPath: currentVideo.path, outputPath, timeSeconds: 1 });
-  alert('Poster saved: ' + outputPath);
-}
 
 function updateMfTransition(value) {
   const el = document.getElementById('mf-transition');
@@ -129,7 +113,7 @@ function addMfPicture() {
 function onMfPictureSource(event) {
   const file = event.target.files[0];
   if (!file) return;
-  const source = file.path || '';
+  const source = getFilePath(file);
   if (!source) { alert('Picture source requires a file system path.'); return; }
   addMfLayerWithSource(source);
 }
@@ -137,7 +121,7 @@ function onMfPictureSource(event) {
 function onMfLayerSource(event) {
   const file = event.target.files[0];
   if (!file) return;
-  const source = file.path || '';
+  const source = getFilePath(file);
   if (!source) { alert('Layer source requires a file system path.'); return; }
   addMfLayerWithSource(source);
 }
@@ -153,7 +137,7 @@ async function crossfadeMfLayers() {
   if (transition === 'none') { alert('Pick a transition before crossfading.'); return; }
   const tr = getTransition(transition);
   const duration = parseFloat(document.getElementById('mf-transition-duration').value) || 1;
-  const outputPath = '/tmp/mel-film-xfade-' + Date.now() + '.mp4';
+  const outputPath = tmpPath('mel-film-xfade-' + Date.now() + '.mp4');
   try {
     const res = await MelFfmpeg.crossfade({
       inputs: [
@@ -185,6 +169,7 @@ function updateMfPreset(value) {
 }
 
 function switchMfTab(tab) {
+  ['edit', 'render', 'comps', 'timeline'].forEach((t) => { const b = document.getElementById('mf-tab-' + t); if (b) b.classList.toggle('mf-active', t === tab); });
   document.getElementById('mf-panel-edit').classList.toggle('mf-hidden', tab !== 'edit');
   document.getElementById('mf-panel-render').classList.toggle('mf-hidden', tab !== 'render');
   document.getElementById('mf-panel-comps').classList.toggle('mf-hidden', tab !== 'comps');
@@ -500,7 +485,7 @@ async function renderMfTween() {
   if (!layer) { alert('Add a layer first.'); return; }
   const inputPath = layer.source || (currentVideo ? currentVideo.path : '');
   if (!inputPath) { alert('Layer has no source video. Set a layer source or open a video first.'); return; }
-  const outputPath = '/tmp/mel-film-tween-' + Date.now() + '.mp4';
+  const outputPath = tmpPath('mel-film-tween-' + Date.now() + '.mp4');
   try {
     await MelFfmpeg.renderTween({
       inputPath,

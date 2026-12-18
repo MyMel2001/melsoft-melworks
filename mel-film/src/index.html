@@ -9,21 +9,92 @@
   <header class="mf-header">
     <div class="mf-brand">MelFilm</div>
     <div class="mf-actions">
-      <button class="mf-btn" id="mf-btn-open" onclick="triggerOpen()">Open Video...</button>
+      <button class="mf-btn" id="mf-btn-open" onclick="triggerOpen()">Import Media...</button>
+      <button class="mf-btn" id="mf-btn-seq-open" onclick="document.getElementById('ed-seq-input').click()">Open Sequence</button>
+      <button class="mf-btn" id="mf-btn-seq-save" onclick="edSaveSequence()">Save Sequence</button>
       <button class="mf-btn" id="mf-btn-poster" onclick="capturePoster()">Capture Poster</button>
+      <button class="mf-btn ed-primary" id="mf-btn-export" onclick="switchMfTab('render')">Export...</button>
     </div>
   </header>
 
   <nav class="mf-tabs">
-    <button class="mf-tab" id="mf-tab-edit" onclick="switchMfTab('edit')">Edit</button>
-    <button class="mf-tab" id="mf-tab-render" onclick="switchMfTab('render')">Render</button>
+    <button class="mf-tab mf-active" id="mf-tab-edit" onclick="switchMfTab('edit')">Editing</button>
+    <button class="mf-tab" id="mf-tab-render" onclick="switchMfTab('render')">Export</button>
     <button class="mf-tab" id="mf-tab-comps" onclick="switchMfTab('comps')">Comps</button>
-    <button class="mf-tab" id="mf-tab-timeline" onclick="switchMfTab('timeline')">Timeline</button>
+    <button class="mf-tab" id="mf-tab-timeline" onclick="switchMfTab('timeline')">Comp Timeline</button>
   </nav>
 
-  <main class="mf-workspace" id="mf-panel-edit">
-    <video id="mf-video" class="mf-video" controls style="max-width: 90%; max-height: 70vh;"></video>
+  <main class="mf-workspace ed-workspace" id="mf-panel-edit">
+    <div class="ed-top">
+      <section class="ed-panel ed-left">
+        <div class="ed-tabs"><button class="ed-tab ed-on" id="ed-tab-project" onclick="edLeftTab('project')">Project</button><button class="ed-tab" id="ed-tab-effects" onclick="edLeftTab('effects')">Effects</button></div>
+        <div id="ed-bin" class="ed-bin"></div>
+        <div id="ed-effects" class="ed-effects" style="display:none"></div>
+      </section>
+      <section class="ed-panel ed-mon">
+        <div class="ed-panel-title">Source <span id="ed-src-name" class="ed-dim"></span></div>
+        <div class="ed-screen"><video id="ed-src-video" playsinline></video><img id="ed-src-img" alt="" style="display:none"></div>
+        <input type="range" id="ed-src-scrub" class="ed-scrub" min="0" max="0" value="0" step="1" oninput="edSrcSeek(this.value)">
+        <div class="ed-transport">
+          <span id="ed-src-tc" class="ed-tc">00:00:00:00</span>
+          <button class="ed-icon" onclick="edSrcMark('in')" title="Mark In (I)">{</button>
+          <button class="ed-icon" onclick="edSrcStep(-1)" title="Back 1 frame">|&lt;</button>
+          <button class="ed-icon" id="ed-src-play" onclick="edSrcPlay()" title="Play/Pause">Play</button>
+          <button class="ed-icon" onclick="edSrcStep(1)" title="Forward 1 frame">&gt;|</button>
+          <button class="ed-icon" onclick="edSrcMark('out')" title="Mark Out (O)">}</button>
+          <button class="ed-icon" onclick="edInsertSource(true)" title="Insert (,)">Insert</button>
+          <button class="ed-icon" onclick="edInsertSource(false)" title="Overwrite (.)">Overwrite</button>
+          <span id="ed-src-range" class="ed-tc ed-dim"></span>
+        </div>
+      </section>
+      <section class="ed-panel ed-mon">
+        <div class="ed-panel-title">Program <span id="ed-seq-name" class="ed-dim">Sequence 1</span></div>
+        <div class="ed-screen" id="ed-prog-screen"><video id="mf-video" playsinline></video><img id="ed-prog-img" alt="" style="display:none"></div>
+        <audio id="ed-prog-audio"></audio>
+        <div class="ed-transport">
+          <span id="ed-tc" class="ed-tc">00:00:00:00</span>
+          <button class="ed-icon" onclick="edStep(-1)" title="Back 1 frame (Left)">|&lt;</button>
+          <button class="ed-icon" id="ed-play" onclick="edTogglePlay()" title="Play/Pause (Space)">Play</button>
+          <button class="ed-icon" onclick="edStep(1)" title="Forward 1 frame (Right)">&gt;|</button>
+          <button class="ed-icon" onclick="edLoop()" id="ed-loop" title="Loop">Loop</button>
+          <span id="ed-total" class="ed-tc ed-dim">00:00:00:00</span>
+        </div>
+      </section>
+      <section class="ed-panel ed-right">
+        <div class="ed-panel-title">Effect Controls</div>
+        <div id="ed-inspector" class="ed-inspector"></div>
+      </section>
+    </div>
+
+    <section class="ed-timeline">
+      <div class="ed-tl-bar">
+        <button class="ed-icon ed-on" id="ed-tool-select" onclick="edTool('select')" title="Selection (V)">Select</button>
+        <button class="ed-icon" id="ed-tool-razor" onclick="edTool('razor')" title="Razor (C)">Razor</button>
+        <button class="ed-icon" onclick="edSplitAtPlayhead()" title="Split at playhead (S)">Split</button>
+        <button class="ed-icon" onclick="edDeleteSelected(false)" title="Delete (Del)">Delete</button>
+        <button class="ed-icon" onclick="edDeleteSelected(true)" title="Ripple delete (Shift+Del)">Ripple Del</button>
+        <button class="ed-icon ed-on" id="ed-snap" onclick="edToggleSnap()" title="Snap (N)">Snap</button>
+        <button class="ed-icon" onclick="edUndo()" title="Undo">Undo</button>
+        <button class="ed-icon" onclick="edRedo()" title="Redo">Redo</button>
+        <button class="ed-icon" onclick="edAddTrack('video')">+ V</button>
+        <button class="ed-icon" onclick="edAddTrack('audio')">+ A</button>
+        <span class="ed-spacer"></span>
+        <label class="ed-dim">Zoom <input type="range" id="ed-zoom" min="0.5" max="24" step="0.5" value="4" oninput="edSetZoom(this.value)"></label>
+      </div>
+      <div class="ed-tl-body">
+        <div class="ed-tl-heads" id="ed-heads"></div>
+        <div class="ed-tl-scroll" id="ed-scroll">
+          <div class="ed-tl-inner" id="ed-inner">
+            <canvas id="ed-ruler" class="ed-ruler" height="24"></canvas>
+            <div id="ed-tracks"></div>
+            <div id="ed-playhead" class="ed-playhead"></div>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
+
+  <input type="file" id="ed-seq-input" accept="application/json,.json" style="display:none" onchange="edOpenSequence(event)">
 
   <main class="mf-workspace mf-hidden" id="mf-panel-render">
     <div class="mf-render-panel">
@@ -75,7 +146,8 @@
       <label class="mf-field">Contrast <input type="number" id="mf-grade-contrast" class="mf-num" step="0.01" value="1"></label>
       <label class="mf-field">Saturation <input type="number" id="mf-grade-saturation" class="mf-num" step="0.01" value="1"></label>
       <label class="mf-field">Hue <input type="number" id="mf-grade-hue" class="mf-num" step="1" value="0"></label>
-      <button class="mf-btn" id="mf-btn-export-timeline" onclick="exportMfTimeline()">Render Timeline</button>
+      <button class="mf-btn ed-primary" id="mf-btn-export-seq" onclick="exportSequence()">Render Sequence</button>
+      <button class="mf-btn" id="mf-btn-export-timeline" onclick="exportMfTimeline()">Render Comp Timeline</button>
       <label class="mf-field">Bundle Format
         <select id="mf-bundle-format" class="mf-select">
           <option value="aepx">AE Project (.aepx)</option>
@@ -150,8 +222,10 @@
     </div>
   </main>
 
-  <input type="file" id="mf-file-input" accept="video/*" style="display:none" onchange="handleVideoFile(event)">
+  <input type="file" id="mf-file-input" accept="video/*,audio/*,image/*" multiple style="display:none" onchange="handleVideoFile(event)">
 
+  <script src="browser-cjs.js"></script>
   <script src="app.js"></script>
+  <script src="editor.js"></script>
 </body>
 </html>

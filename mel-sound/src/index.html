@@ -6,50 +6,83 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="ms-header">
+  <header class="ms-toolbar">
     <div class="ms-brand">MelSound</div>
-    <div class="ms-actions">
-      <button class="ms-btn" id="ms-btn-new" onclick="newProject()">New Project</button>
-      <button class="ms-btn" id="ms-btn-open" onclick="triggerOpen()">Open Project...</button>
-      <button class="ms-btn" id="ms-btn-save" onclick="saveProject()">Save Project</button>
-      <button class="ms-btn" id="ms-btn-play" onclick="playSequence()">Play</button>
-      <button class="ms-btn" id="ms-btn-stop" onclick="stopSequence()">Stop</button>
+    <div class="ms-menu">
+      <button class="ms-tbtn" id="ms-btn-new" onclick="newProject()" title="New project (Ctrl+N)">New</button>
+      <button class="ms-tbtn" id="ms-btn-open" onclick="triggerOpen()" title="Open project (Ctrl+O)">Open</button>
+      <button class="ms-tbtn" id="ms-btn-save" onclick="saveProject()" title="Save project (Ctrl+S)">Save</button>
+      <button class="ms-tbtn" id="ms-btn-open-flp" onclick="document.getElementById('ms-flp-input').click()">Import FLP</button>
+      <button class="ms-tbtn" id="ms-btn-save-flp" onclick="saveFls()">Export FLP</button>
+      <button class="ms-tbtn" id="ms-btn-export-wav" onclick="saveWav()">Export WAV</button>
+    </div>
+    <div class="ms-transport">
+      <button class="ms-tp ms-tp-play" id="ms-btn-play" onclick="playSequence()" title="Play (Space)">&#9654;</button>
+      <button class="ms-tp" id="ms-btn-stop" onclick="stopSequence()" title="Stop (Space)">&#9632;</button>
+      <div class="ms-modes">
+        <button class="ms-mode ms-mode-on" id="ms-mode-pat" onclick="setPlayMode('pattern')">PAT</button>
+        <button class="ms-mode" id="ms-mode-song" onclick="setPlayMode('song')">SONG</button>
+      </div>
+      <div class="ms-lcd" title="Tempo"><span class="ms-lcd-label">BPM</span><input id="ms-bpm" type="number" value="120" min="1" max="999" oninput="updateBpm(this.value)"></div>
+      <div class="ms-lcd ms-lcd-time" id="ms-time" title="Position">1:01</div>
+      <div class="ms-lcd" title="Swing"><span class="ms-lcd-label">SWG</span><input id="ms-swing" type="range" min="0" max="100" value="0" oninput="updateSwingGui(this.value)"></div>
+      <div class="ms-lcd" title="Master volume"><span class="ms-lcd-label">VOL</span><input id="ms-gain" type="range" min="0" max="150" value="100" oninput="updateGain(this.value / 100)"></div>
+    </div>
+    <div class="ms-pat-pick">
+      <select id="ms-pattern-select" onchange="onPatternSelectGui(this.value)"></select>
+      <button class="ms-tbtn" id="ms-btn-add-pattern" onclick="addPattern()" title="New pattern">+</button>
+      <button class="ms-tbtn" id="ms-btn-clone-pattern" onclick="clonePatternGui()" title="Clone pattern">⧉</button>
+      <button class="ms-tbtn" id="ms-btn-del-pattern" onclick="deletePatternGui()" title="Delete pattern">&minus;</button>
     </div>
   </header>
 
-  <main class="ms-workspace">
-    <div class="ms-project-info">
-      <div class="ms-field">BPM <input type="number" id="ms-bpm" value="120" min="1" max="999" oninput="updateBpm(this.value)"></div>
-      <div class="ms-field">Master Gain <input type="number" id="ms-gain" value="1" min="0" max="10" step="0.01" oninput="updateGain(this.value)"></div>
-      <button class="ms-btn" id="ms-btn-add-track" onclick="addTrack()">Add Track</button>
-      <button class="ms-btn" id="ms-btn-remove-track" onclick="removeTrack()">Remove Track</button>
-      <button class="ms-btn" id="ms-btn-save-flp" onclick="saveFls()">Save FLP</button>
-      <button class="ms-btn" id="ms-btn-export-wav" onclick="saveWav()">Export WAV</button>
-      <div class="ms-status" id="ms-status">MelSound | No project open</div>
-    </div>
+  <div class="ms-body">
+    <aside class="ms-browser">
+      <div class="ms-panel-title">Browser</div>
+      <div class="ms-browser-group">Instruments</div>
+      <div id="ms-instruments"></div>
+      <div class="ms-browser-group">Project</div>
+      <div class="ms-browser-info" id="ms-project-info"></div>
+    </aside>
 
-    <div class="ms-patterns">
-      <div class="ms-field">Swing <input type="range" id="ms-swing" min="0" max="100" value="0" oninput="updateSwingGui(this.value)"></div>
-      <div id="ms-tracks"></div>
-      <div class="ms-field">Pattern
-        <select id="ms-pattern-select" onchange="onPatternSelectGui(this.value)"></select>
-      </div>
-      <div class="ms-actions">
-        <button class="ms-btn" id="ms-btn-add-pattern" onclick="addPattern()">Add Pattern</button>
-        <button class="ms-btn" id="ms-btn-del-pattern" onclick="deletePatternGui()">Delete Pattern</button>
-      </div>
-      <div id="ms-step-grid"></div>
-      <div class="ms-field">Pattern Chain</div>
-      <div class="ms-actions">
-        <button class="ms-btn" id="ms-btn-chain-add" onclick="addSelectedPatternToChain()">Add to Chain</button>
-        <button class="ms-btn" id="ms-btn-chain-remove" onclick="removePatternFromChainGui(document.getElementById('ms-pattern-select').value)">Remove from Chain</button>
-      </div>
-      <div class="ms-chain-list" id="ms-chain-list">Chain empty.</div>
-    </div>
-  </main>
+    <main class="ms-main">
+      <section class="ms-panel ms-rack">
+        <div class="ms-panel-title">Channel rack
+          <span class="ms-title-actions">
+            <button class="ms-mini" id="ms-btn-add-track" onclick="addTrack()">+ Add</button>
+            <button class="ms-mini" id="ms-btn-remove-track" onclick="removeTrack()">Delete</button>
+          </span>
+        </div>
+        <div id="ms-tracks"></div>
+        <div id="ms-step-grid" style="display:none"></div>
+      </section>
+
+      <section class="ms-panel ms-playlist">
+        <div class="ms-panel-title">Playlist
+          <span class="ms-title-actions">
+            <button class="ms-mini" id="ms-btn-chain-add" onclick="addSelectedPatternToChain()">+ Place pattern</button>
+            <button class="ms-mini" id="ms-btn-chain-remove" onclick="removeLastChainEntry()">Remove last</button>
+          </span>
+        </div>
+        <div class="ms-chain-list" id="ms-chain-list"></div>
+      </section>
+
+      <section class="ms-panel ms-lower">
+        <div class="ms-tabs">
+          <button class="ms-tab ms-tab-on" id="ms-tab-roll" onclick="showTab('roll')">Piano roll</button>
+          <button class="ms-tab" id="ms-tab-mixer" onclick="showTab('mixer')">Mixer</button>
+          <span class="ms-status" id="ms-status">MelSound | No project open</span>
+        </div>
+        <div id="ms-roll" class="ms-tabpane"></div>
+        <div id="ms-mixer" class="ms-tabpane" style="display:none"></div>
+      </section>
+    </main>
+  </div>
 
   <input type="file" id="ms-file-input" accept="application/json,.json" style="display:none" onchange="handleProjectFile(event)">
+  <input type="file" id="ms-flp-input" accept=".flp" style="display:none" onchange="openFls(event)">
 
+  <script src="browser-cjs.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -63,10 +63,10 @@ class FilterEngine {
     const sw = imageData.width;
     const sh = imageData.height;
 
-    const output = new ImageData(sw, sh);
+    const output = (typeof ImageData !== 'undefined')
+      ? new ImageData(sw, sh)
+      : { width: sw, height: sh, data: new Uint8ClampedArray(sw * sh * 4) };
     const dst = output.data;
-
-    const alphaFac = opaque ? 1 : 0;
 
     for (let y = 0; y < sh; y++) {
       for (let x = 0; x < sw; x++) {
@@ -89,7 +89,7 @@ class FilterEngine {
         dst[dstOff] = Math.min(255, Math.max(0, r));
         dst[dstOff + 1] = Math.min(255, Math.max(0, g));
         dst[dstOff + 2] = Math.min(255, Math.max(0, b));
-        dst[dstOff + 3] = src[dstOff + 3];
+        dst[dstOff + 3] = opaque ? src[dstOff + 3] : Math.min(255, Math.max(0, a));
       }
     }
     return output;
